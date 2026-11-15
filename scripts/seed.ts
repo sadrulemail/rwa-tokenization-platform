@@ -36,6 +36,7 @@ import { createSiweMessage } from "viem/siwe";
 const API = process.env.API_URL ?? "http://localhost:4000";
 const WEB_ORIGIN = process.env.WEB_ORIGIN ?? "http://localhost:3000";
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:8545";
+const INDEXER = process.env.INDEXER_URL ?? "http://localhost:42069";
 const DAY = 86_400;
 
 const d = getDeployment(31337);
@@ -299,14 +300,15 @@ async function onboard() {
     "officer",
   );
   const byName = new Map(queue.map((a) => [a.fullName, a]));
-  for (const [fullName, tier] of [
-    ["Amelia Hart", 2],
-    ["Daniel Brooks", 2],
-    ["Tan Mei Lin", 3],
-    ["Lukas Weber", 1],
+  // Lukas Weber is approved for the 30-day minimum, so his KYC shows as due for renewal today.
+  for (const [fullName, tier, validityDays] of [
+    ["Amelia Hart", 2, 365],
+    ["Daniel Brooks", 2, 365],
+    ["Tan Mei Lin", 3, 730],
+    ["Lukas Weber", 1, 30],
   ] as const) {
-    await api("POST", `/compliance/applications/${byName.get(fullName)!.id}/approve`, "officer", { tier });
-    console.log(`  approved ${fullName} (tier ${tier})`);
+    await api("POST", `/compliance/applications/${byName.get(fullName)!.id}/approve`, "officer", { tier, validityDays });
+    console.log(`  approved ${fullName} (tier ${tier}, ${validityDays} days)`);
   }
   await api("POST", `/compliance/applications/${byName.get("Sofia Marino")!.id}/reject`, "officer", {
     reason: "Proof of address is incomplete and the licence number could not be verified",
@@ -598,6 +600,56 @@ async function openItems() {
   await testClient.mine({ blocks: 1 });
 }
 
+/** Reads back the back-office views: investor register, an account statement, a report export. */
+async function checkBackOffice() {
+  console.log("\nBack office: investor register, statements and reports");
+  await waitForIndexer();
+  const register = await api<{ fullName: string; kycStatus: string; daysToExpiry: number }[]>(
+    "GET",
+    "/compliance/investors",
+    "officer",
+  );
+  for (const r of register) console.log(`  ${r.fullName}: KYC ${r.kycStatus.toLowerCase()}, ${r.daysToExpiry} days left`);
+  if (!register.some((r) => r.kycStatus === "EXPIRING")) throw new Error("Expected one investor due for KYC renewal");
+
+  const today = new Date(Math.max(clock * 1000, Date.now())).toISOString().slice(0, 10);
+  const from = `${Number(today.slice(0, 4)) - 1}-01-01`;
+  const statement = await api<{ positions: { symbol: string; closingShares: string; incomeEarned: string }[] }>(
+    "GET",
+    `/statements?from=${from}&to=${today}`,
+    "amelia",
+  );
+  for (const p of statement.positions) {
+    console.log(`  Amelia Hart ${p.symbol}: ${sharesText(p.closingShares)} shares, income earned ${usdcText(p.incomeEarned)}`);
+  }
+
+  const res = await fetch(`${API}/reports/cap-table?token=${tokenOf.HBVR}`, {
+    headers: { authorization: `Bearer ${await session("officer")}` },
+  });
+  if (!res.ok) throw new Error(`Cap table export failed: ${res.status} ${await res.text()}`);
+  const rows = (await res.text()).trim().split("\r\n").length - 1;
+  console.log(`  HBVR cap table export: ${rows} holders`);
+}
+
+/** The seed mines blocks faster than the indexer polls: wait until it has reached the chain head. */
+async function waitForIndexer(timeoutMs = 120_000) {
+  const head = await pub.getBlockNumber();
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const status = (await fetch(`${INDEXER}/status`)
+      .then((r) => r.json())
+      .catch(() => null)) as Record<string, { block?: { number: number } }> | null;
+    const indexed = Math.min(...Object.values(status ?? {}).map((c) => c.block?.number ?? 0));
+    if (status && BigInt(indexed) >= head) return;
+    if (Date.now() > deadline) throw new Error(`Indexer at ${INDEXER} did not reach block ${head}`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+}
+
+const sharesText = (v: string) => (Number(BigInt(v) / 10n ** 14n) / 10_000).toLocaleString("en-US");
+const usdcText = (v: string) =>
+  (Number(BigInt(v)) / 1e6).toLocaleString("en-US", { style: "currency", currency: "USD" });
+
 async function main() {
   const count = (await pub.readContract({
     address: d.assetFactory,
@@ -617,6 +669,8 @@ async function main() {
   await primaryIssuance();
   await operateYear();
   await openItems();
+
+  await checkBackOffice();
 
   const verify = await api<{ valid: boolean; checked: number }>("GET", "/audit/verify", "officer");
   console.log(`\nDone. Audit chain valid=${verify.valid} entries=${verify.checked}. Chain time ${new Date(clock * 1000).toISOString()}`);

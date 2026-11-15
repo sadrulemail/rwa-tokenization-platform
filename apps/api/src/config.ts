@@ -20,6 +20,10 @@ export type AppConfig = {
   piiKey: Buffer;
   registrarKey: Hex;
   kycValidityDays: number;
+  /** KYC within this many days of expiry is flagged for renewal. */
+  kycNoticeDays: number;
+  /** Serve the OpenAPI reference at /docs. */
+  apiDocs: boolean;
 };
 
 /**
@@ -65,5 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     piiKey: Buffer.from(piiKeyHex, "hex"),
     registrarKey,
     kycValidityDays: Number(value("KYC_VALIDITY_DAYS", () => "365")),
+    kycNoticeDays: Number(env.KYC_RENEWAL_NOTICE_DAYS?.trim() || 30),
+    apiDocs: (env.API_DOCS?.trim() || (production ? "false" : "true")) === "true",
   };
 }

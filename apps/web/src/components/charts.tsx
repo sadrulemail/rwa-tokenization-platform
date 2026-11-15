@@ -7,6 +7,9 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Legend,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -15,8 +18,8 @@ import {
   YAxis,
 } from "recharts";
 
-import type { Distribution, Valuation } from "@/lib/api";
-import { formatDate, formatUsd, toNumber, USDC } from "@/lib/format";
+import type { Distribution, MonthlyFlow, Valuation } from "@/lib/api";
+import { formatDate, formatMonth, formatUsd, toNumber, USDC } from "@/lib/format";
 
 const axis = { fontSize: 12, fill: "#64748b" };
 
@@ -95,6 +98,40 @@ export function IncomeChart({ data }: { data: Distribution[] }) {
           />
           <Bar dataKey="amount" fill="#1e3a8a" radius={[6, 6, 0, 0]} />
         </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/**
+ * Monthly subscriptions and redemptions (bars, left axis) and income distributed (line, right axis),
+ * oldest month first. Income has its own axis because one large issuance would flatten it.
+ */
+export function FlowsChart({ data }: { data: MonthlyFlow[] }) {
+  const points = data.map((m) => ({
+    month: formatMonth(m.month),
+    Subscriptions: toNumber(m.subscriptions, USDC),
+    Redemptions: toNumber(m.redemptions, USDC),
+    Income: toNumber(m.income, USDC),
+  }));
+  const compact = (v: number) => `$${Intl.NumberFormat("en-US", { notation: "compact" }).format(v)}`;
+  return (
+    <div className="h-64 w-full">
+      <ResponsiveContainer>
+        <ComposedChart data={points} margin={{ top: 10, right: 4, left: 0, bottom: 0 }} barGap={2}>
+          <CartesianGrid stroke="#f1f5f9" vertical={false} />
+          <XAxis dataKey="month" tick={axis} tickLine={false} axisLine={false} minTickGap={12} />
+          <YAxis yAxisId="flows" tickFormatter={compact} tick={axis} tickLine={false} axisLine={false} width={56} />
+          <YAxis yAxisId="income" orientation="right" tickFormatter={compact} tick={{ ...axis, fill: "#1e3a8a" }} tickLine={false} axisLine={false} width={56} />
+          <Tooltip
+            formatter={(v, name) => [formatUsd(BigInt(Math.round(Number(v) * 1e6))), name]}
+            contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 13 }}
+          />
+          <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: "#475569" }} />
+          <Bar yAxisId="flows" dataKey="Subscriptions" fill="#0d9488" radius={[4, 4, 0, 0]} />
+          <Bar yAxisId="flows" dataKey="Redemptions" fill="#b45309" radius={[4, 4, 0, 0]} />
+          <Line yAxisId="income" dataKey="Income" stroke="#1e3a8a" strokeWidth={2} dot={{ r: 3 }} type="linear" />
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );

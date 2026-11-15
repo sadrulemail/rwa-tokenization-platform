@@ -2,16 +2,18 @@
 
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { ActivityFeed } from "@/components/activity-feed";
-import { Card, CardHeader, PageHeader, Skeleton, Stat } from "@/components/ui";
-import { formatUsd } from "@/lib/format";
+import { FlowsChart } from "@/components/charts";
+import { Card, CardHeader, cx, PageHeader, Skeleton, Stat } from "@/components/ui";
+import { formatAge, formatUsd } from "@/lib/format";
 import { useAssets, useDashboard } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 
 const ROLE_FOCUS: Record<string, string> = {
   ADMIN: "You hold the admin role on every contract: roles, compliance modules and treasury settings.",
-  COMPLIANCE_OFFICER: "You review KYC applications, approve or reject desk requests, and act as transfer agent.",
+  COMPLIANCE_OFFICER: "You review KYC applications, keep the investor register current, decide desk requests and act as transfer agent.",
   ASSET_MANAGER: "You tokenize new assets, keep their records, and propose share allocations.",
   VALUATOR: "You publish NAV updates with the hash of each valuation report.",
   TREASURY: "You fund redemptions and deposit rent, coupons and dividends for distribution.",
@@ -22,6 +24,16 @@ export default function AdminOverview() {
   const dashboard = useDashboard();
   const assets = useAssets();
   const d = dashboard.data;
+  const compliance = role === "ADMIN" || role === "COMPLIANCE_OFFICER";
+
+  const flowTotals = d?.flows.reduce(
+    (t, m) => ({
+      subscriptions: t.subscriptions + BigInt(m.subscriptions),
+      redemptions: t.redemptions + BigInt(m.redemptions),
+      income: t.income + BigInt(m.income),
+    }),
+    { subscriptions: 0n, redemptions: 0n, income: 0n },
+  );
 
   return (
     <>
@@ -30,41 +42,57 @@ export default function AdminOverview() {
         <Skeleton className="h-40" />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Link href="/admin/kyc">
-            <Card className="p-5 hover:shadow-md">
-              <Stat label="KYC awaiting review" value={d.pendingKyc} hint={`${d.summary.investors} verified investors`} />
-            </Card>
-          </Link>
-          <Link href="/admin/requests">
-            <Card className="p-5 hover:shadow-md">
-              <Stat label="Requests awaiting approval" value={d.summary.pendingRequests} hint="Subscriptions, redemptions, allocations" />
-            </Card>
-          </Link>
-          <Card className="p-5">
-            <Stat label="Issued at NAV" value={formatUsd(d.summary.marketValue, { compact: true })} hint={`${d.summary.assets} assets, ${d.summary.holderPositions} positions`} />
-          </Card>
-          <Link href="/admin/audit">
-            <Card className={`p-5 hover:shadow-md ${d.audit.valid ? "" : "border-rose-300 bg-rose-50"}`}>
-              <div className="flex items-start justify-between">
-                <Stat
-                  label="Audit trail"
-                  value={d.audit.valid ? "Intact" : "Broken"}
-                  hint={d.audit.valid ? `${d.audit.checked} entries verified` : `First bad entry #${d.audit.brokenAt}`}
-                />
-                {d.audit.valid ? <ShieldCheck className="h-6 w-6 text-teal-600" /> : <ShieldAlert className="h-6 w-6 text-rose-600" />}
-              </div>
-            </Card>
-          </Link>
+          <Tile href={compliance ? "/admin/kyc" : undefined}>
+            <Stat
+              label="KYC awaiting review"
+              value={d.pendingKyc}
+              hint={d.queues.oldestKycAt ? `Oldest waiting ${formatAge(Number(d.queues.oldestKycAt), d.asOf)}` : "Queue is clear"}
+            />
+          </Tile>
+          <Tile href="/admin/requests">
+            <Stat
+              label="Requests awaiting approval"
+              value={d.summary.pendingRequests}
+              hint={d.queues.oldestRequestAt ? `Oldest waiting ${formatAge(Number(d.queues.oldestRequestAt), d.asOf)}` : "Queue is clear"}
+            />
+          </Tile>
+          <Tile href={compliance ? "/admin/investors" : undefined} warn={d.kyc.expired > 0}>
+            <Stat
+              label="KYC renewals due"
+              value={d.kyc.expiringSoon + d.kyc.expired}
+              hint={`${d.kyc.expiringSoon} within ${d.kyc.noticeDays} days, ${d.kyc.expired} lapsed · ${d.summary.investors} verified`}
+            />
+          </Tile>
+          <Tile href={compliance ? "/admin/audit" : undefined} warn={!d.audit.valid}>
+            <div className="flex items-start justify-between">
+              <Stat
+                label="Audit trail"
+                value={d.audit.valid ? "Intact" : "Broken"}
+                hint={d.audit.valid ? `${d.audit.checked} entries verified` : `First bad entry #${d.audit.brokenAt}`}
+              />
+              {d.audit.valid ? <ShieldCheck className="h-6 w-6 text-teal-600" /> : <ShieldAlert className="h-6 w-6 text-rose-600" />}
+            </div>
+          </Tile>
         </div>
       )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader title="Latest on-chain events" action={<Link href="/activity" className="text-sm font-medium text-teal-700">All activity</Link>} />
-          <ActivityFeed items={d?.recent} loading={!d} />
+          <CardHeader
+            title="Primary market and income, last 12 months"
+            description={
+              flowTotals
+                ? `Subscriptions ${formatUsd(flowTotals.subscriptions, { compact: true })} · redemptions ${formatUsd(flowTotals.redemptions, { compact: true })} · income ${formatUsd(flowTotals.income, { compact: true })}`
+                : undefined
+            }
+          />
+          <div className="p-4">{d ? <FlowsChart data={d.flows} /> : <Skeleton className="h-64" />}</div>
         </Card>
         <Card>
-          <CardHeader title="Assets" />
+          <CardHeader
+            title="Assets under administration"
+            description={d ? `${formatUsd(d.summary.marketValue, { compact: true })} at NAV · ${d.summary.holderPositions} positions` : undefined}
+          />
           <ul className="divide-y divide-slate-100">
             {assets.data?.map((a) => (
               <li key={a.token} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
@@ -82,6 +110,16 @@ export default function AdminOverview() {
           </ul>
         </Card>
       </div>
+
+      <Card className="mt-6">
+        <CardHeader title="Latest on-chain events" action={<Link href="/activity" className="text-sm font-medium text-teal-700">All activity</Link>} />
+        <ActivityFeed items={d?.recent} loading={!d} />
+      </Card>
     </>
   );
+}
+
+function Tile({ href, warn, children }: { href?: string; warn?: boolean; children: ReactNode }) {
+  const card = <Card className={cx("h-full p-5", href && "hover:shadow-md", warn && "border-rose-300 bg-rose-50")}>{children}</Card>;
+  return href ? <Link href={href}>{card}</Link> : card;
 }

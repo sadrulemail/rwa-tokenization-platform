@@ -119,16 +119,20 @@ export function Field({ label, hint, error, children }: { label: string; hint?: 
 }
 
 const control =
-  "block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-50";
+  "block rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-50";
+
+/** Full width unless the caller sets a width (w-48, max-w-60…), so the two never compete. */
+const controlClass = (className?: string) =>
+  cx(control, !/(^|\s)(max-)?w-/.test(className ?? "") && "w-full", className);
 
 export const Input = (props: InputHTMLAttributes<HTMLInputElement>) => (
-  <input {...props} className={cx(control, props.className)} />
+  <input {...props} className={controlClass(props.className)} />
 );
 export const Select = (props: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select {...props} className={cx(control, props.className)} />
+  <select {...props} className={controlClass(props.className)} />
 );
 export const Textarea = (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => (
-  <textarea {...props} className={cx(control, props.className)} />
+  <textarea {...props} className={controlClass(props.className)} />
 );
 
 export function Table({ head, children, empty }: { head: ReactNode[]; children: ReactNode; empty?: ReactNode }) {
@@ -215,7 +219,7 @@ export function AddressTag({ address, full }: { address?: string | null; full?: 
   if (!address) return <span className="text-slate-400">—</span>;
   const label = walletLabel(address);
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center gap-x-1.5">
       {label && <span className="font-medium text-slate-800">{label}</span>}
       <span className="font-mono text-xs text-slate-500">{full ? address : shortAddress(address)}</span>
       <button

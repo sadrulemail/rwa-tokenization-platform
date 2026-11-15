@@ -38,7 +38,9 @@ if (network === "anvil") {
   process.exit(1);
 }
 
-const args = ["script", "script/Deploy.s.sol:Deploy", "--rpc-url", network, "--broadcast", "-vv"];
+// The local node listens where `pnpm chain` put it (ANVIL_PORT, default 8545).
+const rpcUrl = network === "anvil" ? `http://127.0.0.1:${process.env.ANVIL_PORT ?? "8545"}` : network;
+const args = ["script", "script/Deploy.s.sol:Deploy", "--rpc-url", rpcUrl, "--broadcast", "-vv"];
 if (network !== "anvil" && env.ETHERSCAN_API_KEY) args.push("--verify");
 
 const run = (cmd, cmdArgs, cwd) => {

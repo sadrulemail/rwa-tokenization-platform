@@ -1,8 +1,10 @@
 import { Body, Controller, Get, Post, Query } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsNumberString, IsOptional, IsString, Length, Matches, Max, Min } from "class-validator";
 
 import { CurrentUser, Roles, type SessionUser } from "../common/auth.decorators";
+import { DAY_PATTERN, window } from "../common/dates";
 import { AuditService } from "./audit.service";
 
 /** On-chain actions the web app reports after the user's wallet confirms them. */
@@ -69,8 +71,23 @@ class ListAuditQuery {
   @IsOptional()
   @Matches(/^0x[0-9a-fA-F]{40}$/)
   actor?: string;
+
+  @IsOptional()
+  @Matches(/^[A-Z_]{2,64}$/)
+  action?: string;
+
+  /** First day (UTC), "YYYY-MM-DD". */
+  @IsOptional()
+  @Matches(DAY_PATTERN)
+  from?: string;
+
+  /** Last day (UTC), inclusive. */
+  @IsOptional()
+  @Matches(DAY_PATTERN)
+  to?: string;
 }
 
+@ApiTags("Audit trail")
 @Controller("audit")
 export class AuditController {
   constructor(private readonly audit: AuditService) {}
@@ -83,7 +100,15 @@ export class AuditController {
   @Get()
   @Roles("ADMIN", "COMPLIANCE_OFFICER")
   list(@Query() query: ListAuditQuery) {
-    return this.audit.list(query);
+    const { from, to, ...rest } = query;
+    return this.audit.list({ ...rest, ...window(from, to) });
+  }
+
+  /** Action names in the log, for filter menus. */
+  @Get("actions")
+  @Roles("ADMIN", "COMPLIANCE_OFFICER")
+  actions() {
+    return this.audit.actions();
   }
 
   @Get("verify")

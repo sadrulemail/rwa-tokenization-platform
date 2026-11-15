@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
 import { Throttle } from "@nestjs/throttler";
 import { IsString, Length, Matches } from "class-validator";
 import type { Hex } from "viem";
@@ -16,6 +17,7 @@ class VerifyDto {
   signature: Hex;
 }
 
+@ApiTags("Sign-in")
 @Controller("auth")
 export class AuthController {
   constructor(

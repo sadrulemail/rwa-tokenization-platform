@@ -1,0 +1,144 @@
+import {
+  buildStatement,
+  incomeFor,
+  navAt,
+  serialise,
+  type StatementDistribution,
+  type StatementInput,
+  type StatementTransfer,
+} from "./statement";
+
+const ZERO = "0x0000000000000000000000000000000000000000";
+const ME = "0x00000000000000000000000000000000000000aa";
+const OTHER = "0x00000000000000000000000000000000000000bb";
+const TOKEN = "0x00000000000000000000000000000000000000c1";
+const sh = (n: number) => BigInt(n) * 10n ** 18n; // shares, 18 decimals
+const usd = (n: number) => BigInt(Math.round(n * 1e6)); // stablecoin, 6 decimals
+
+const DAY = 86_400;
+const T0 = 1_750_000_000;
+
+// Block numbers follow time, as on a real chain: one block per day in these fixtures.
+const transfer = (from: string, to: string, shares: number, day: number, tx: string): StatementTransfer => ({
+  token: TOKEN,
+  from,
+  to,
+  amount: sh(shares),
+  timestamp: T0 + day * DAY,
+  blockNumber: BigInt(day),
+  logIndex: 0,
+  txHash: tx,
+});
+const distribution = (amount: number, supply: number, day: number, tx: string): StatementDistribution => ({
+  token: TOKEN,
+  distributionId: BigInt(day),
+  amount: usd(amount),
+  totalSupply: sh(supply),
+  timestamp: T0 + day * DAY,
+  blockNumber: BigInt(day),
+  logIndex: 0,
+  txHash: tx,
+});
+
+function scenario(): StatementInput {
+  return {
+    wallet: ME,
+    from: T0 + 10 * DAY,
+    to: T0 + 40 * DAY,
+    assets: [{ token: TOKEN, name: "Harbourview Residences", symbol: "HBVR", assetClass: 0 }],
+    transfers: [
+      transfer(ZERO, ME, 1_000, 1, "0xsub1"), // subscription before the period
+      transfer(ZERO, ME, 500, 12, "0xsub2"), // subscription in the period
+      transfer(ME, OTHER, 300, 20, "0xxfer"), // transfer out
+      transfer(ME, ZERO, 200, 30, "0xred"), // redemption
+      transfer(ZERO, ME, 50, 50, "0xlater"), // after the period: ignored
+    ],
+    distributions: [
+      distribution(9_000, 9_000, 5, "0xd0"), // before the period: not in this statement
+      distribution(10_000, 10_000, 15, "0xd1"), // holds 1,500 of 10,000 → $1,500
+      distribution(9_000, 9_000, 25, "0xd2"), // holds 1,200 of 9,000 → $1,200
+    ],
+    claims: [
+      { token: TOKEN, amount: usd(1_500), timestamp: T0 + 16 * DAY, txHash: "0xc1" },
+      { token: TOKEN, amount: usd(99), timestamp: T0 + 2 * DAY, txHash: "0xc0" }, // before the period
+    ],
+    valuations: [
+      { token: TOKEN, navPerShare: usd(10), timestamp: T0, blockNumber: 0n },
+      { token: TOKEN, navPerShare: usd(10.5), timestamp: T0 + 28 * DAY, blockNumber: 99n },
+    ],
+    settlements: [
+      { txHash: "0xsub2", kind: 0, cash: usd(5_000) },
+      { txHash: "0xred", kind: 1, cash: usd(2_100) },
+    ],
+  };
+}
+
+describe("investor statement", () => {
+  it("rolls the position forward from the share register", () => {
+    const s = buildStatement(scenario());
+    const p = s.positions[0]!;
+    expect(p.openingShares).toBe(sh(1_000));
+    expect(p.subscribed).toBe(sh(500));
+    expect(p.transferredOut).toBe(sh(300));
+    expect(p.redeemed).toBe(sh(200));
+    expect(p.closingShares).toBe(sh(1_000));
+  });
+
+  it("values opening and closing positions at the NAV in force", () => {
+    const p = buildStatement(scenario()).positions[0]!;
+    expect(p.openingNav).toBe(usd(10));
+    expect(p.closingNav).toBe(usd(10.5));
+    expect(p.openingValue).toBe(usd(10_000));
+    expect(p.closingValue).toBe(usd(10_500));
+  });
+
+  it("earns income at the balance held when each distribution was paid", () => {
+    const s = buildStatement(scenario());
+    expect(s.positions[0]!.incomeEarned).toBe(usd(1_500) + usd(1_200));
+    expect(s.positions[0]!.incomeReceived).toBe(usd(1_500));
+    expect(s.lines.filter((l) => l.type === "INCOME_EARNED").map((l) => l.income)).toEqual([usd(1_500), usd(1_200)]);
+  });
+
+  it("links share movements to the cash settled by the issuance desk", () => {
+    const s = buildStatement(scenario());
+    const sub = s.lines.find((l) => l.txHash === "0xsub2")!;
+    const red = s.lines.find((l) => l.txHash === "0xred")!;
+    const out = s.lines.find((l) => l.txHash === "0xxfer")!;
+    expect(sub.type).toBe("SUBSCRIPTION");
+    expect(sub.cash).toBe(-usd(5_000));
+    expect(red.type).toBe("REDEMPTION");
+    expect(red.cash).toBe(usd(2_100));
+    expect(red.shares).toBe(-sh(200));
+    expect(out.type).toBe("TRANSFER_OUT");
+    expect(out.counterparty).toBe(OTHER);
+    expect(s.totals.cashInvested).toBe(usd(5_000));
+    expect(s.totals.cashReturned).toBe(usd(2_100));
+  });
+
+  it("lists only lines inside the period, oldest first", () => {
+    const s = buildStatement(scenario());
+    expect(s.lines.map((l) => l.txHash)).toEqual(["0xsub2", "0xd1", "0xc1", "0xxfer", "0xd2", "0xred"]);
+  });
+
+  it("leaves out assets with no position and no activity", () => {
+    const input = scenario();
+    input.assets.push({ token: "0x00000000000000000000000000000000000000c2", name: "Other", symbol: "OTH", assetClass: 1 });
+    expect(buildStatement(input).positions).toHaveLength(1);
+  });
+
+  it("rounds income down like the token contract", () => {
+    expect(incomeFor(sh(1), { amount: usd(1), totalSupply: sh(3) })).toBe(333_333n);
+    expect(incomeFor(0n, { amount: usd(1), totalSupply: sh(3) })).toBe(0n);
+  });
+
+  it("finds the NAV in force at a time", () => {
+    const { valuations } = scenario();
+    expect(navAt(valuations, TOKEN, T0 - 1)).toBe(0n);
+    expect(navAt(valuations, TOKEN, T0 + 27 * DAY)).toBe(usd(10));
+    expect(navAt(valuations, TOKEN, T0 + 28 * DAY)).toBe(usd(10.5));
+  });
+
+  it("serialises bigints as strings", () => {
+    expect(serialise({ a: 5n, b: [1n] })).toEqual({ a: "5", b: ["1"] });
+  });
+});

@@ -247,9 +247,107 @@ export type AuditEntry = {
 
 export type AuditVerification = { valid: boolean; checked: number; brokenAt: string | null; head: string };
 
+export type MonthlyFlow = { month: string; subscriptions: string; redemptions: string; income: string };
+
 export type Dashboard = {
+  asOf: number;
   summary: Summary;
   pendingKyc: number;
   audit: AuditVerification;
   recent: Activity[];
+  flows: MonthlyFlow[];
+  queues: { oldestRequestAt: string | null; oldestKycAt: string | null };
+  kyc: { expiringSoon: number; expired: number; noticeDays: number };
 };
+
+export type KycStanding = "ACTIVE" | "EXPIRING" | "EXPIRED" | "REVOKED";
+
+export type RegisterEntry = {
+  wallet: string;
+  fullName: string | null;
+  email: string | null;
+  country: { numeric: number; alpha2: string | null; name: string | null };
+  tier: number;
+  kycStatus: KycStanding;
+  expiresAt: string;
+  daysToExpiry: number;
+  registeredAt: string;
+  positions: number;
+  value: string;
+  incomeClaimed: string;
+  applicationId: string | null;
+  approvedBy: string | null;
+};
+
+export type StatementLineType =
+  | "SUBSCRIPTION"
+  | "ALLOCATION"
+  | "ISSUANCE"
+  | "REDEMPTION"
+  | "TRANSFER_IN"
+  | "TRANSFER_OUT"
+  | "INCOME_EARNED"
+  | "INCOME_RECEIVED";
+
+export type StatementPosition = {
+  token: `0x${string}`;
+  name: string;
+  symbol: string;
+  assetClass: number;
+  openingShares: string;
+  subscribed: string;
+  redeemed: string;
+  transferredIn: string;
+  transferredOut: string;
+  closingShares: string;
+  openingNav: string;
+  closingNav: string;
+  openingValue: string;
+  closingValue: string;
+  incomeEarned: string;
+  incomeReceived: string;
+  cashInvested: string;
+  cashReturned: string;
+};
+
+export type Statement = {
+  wallet: string;
+  from: number;
+  to: number;
+  positions: StatementPosition[];
+  totals: Record<"openingValue" | "closingValue" | "incomeEarned" | "incomeReceived" | "cashInvested" | "cashReturned", string>;
+  lines: {
+    timestamp: number;
+    token: string;
+    symbol: string;
+    type: StatementLineType;
+    shares: string;
+    cash: string;
+    income: string;
+    counterparty: string | null;
+    txHash: string;
+  }[];
+};
+
+/**
+ * Downloads a file from an authenticated API route (CSV reports, statements). Bearer tokens cannot
+ * ride on a plain link, so the file is fetched and handed to the browser as a blob.
+ */
+export async function apiDownload(path: string, token: string | null, fallbackName: string): Promise<void> {
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    const message = Array.isArray(data?.message) ? data.message.join("; ") : (data?.message ?? res.statusText);
+    throw new ApiError(message, res.status);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const link = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}

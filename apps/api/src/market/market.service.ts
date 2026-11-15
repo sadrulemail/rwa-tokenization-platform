@@ -14,7 +14,8 @@ const toCamel = <T = Record<string, unknown>>(row: Record<string, unknown>): T =
  */
 @Injectable()
 export class MarketService {
-  private readonly s: string;
+  /** Quoted name of the indexer's views schema, safe to put in SQL. */
+  readonly s: string;
 
   constructor(
     @Inject(APP_CONFIG) config: AppConfig,
@@ -24,7 +25,8 @@ export class MarketService {
     this.s = `"${config.indexerSchema}"`;
   }
 
-  private async rows<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+  /** Runs a query and returns rows with camelCase keys. */
+  async rows<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
     try {
       const result: Record<string, unknown>[] = await this.db.query(sql, params);
       return result.map((r) => toCamel<T>(r));
@@ -192,4 +194,248 @@ export class MarketService {
     );
     return row?.count ?? 0;
   }
+
+  /** Every wallet the identity registry knows, with its holdings valued at the latest NAV. */
+  investorPositions() {
+    return this.rows<{
+      wallet: string;
+      registered: boolean;
+      country: number;
+      tier: number;
+      expiresAt: string;
+      registeredAt: string;
+      positions: number;
+      value: string;
+      incomeClaimed: string;
+    }>(
+      `SELECT i.wallet, i.registered, i.country, i.tier, i.expires_at::text, i.registered_at::text,
+              coalesce(h.positions, 0)::int AS positions, coalesce(h.value, 0)::numeric(78,0)::text AS value,
+              coalesce(h.income_claimed, 0)::numeric(78,0)::text AS income_claimed
+         FROM ${this.s}.investor i
+         LEFT JOIN (
+           SELECT h.account, count(*) FILTER (WHERE h.balance > 0) AS positions,
+                  sum(floor(h.balance * a.nav_per_share / 1e18)) AS value, sum(h.income_claimed) AS income_claimed
+             FROM ${this.s}.holding h JOIN ${this.s}.asset a ON a.token = h.token
+            GROUP BY h.account
+         ) h ON h.account = i.wallet
+        ORDER BY coalesce(h.value, 0) DESC, i.registered_at`,
+    );
+  }
+
+  /**
+   * Monthly primary-market flows and income for the last `months` months, oldest first: settled
+   * subscriptions and redemptions in stablecoin, and income deposited.
+   */
+  async monthlyFlows(months = 12, now = new Date()) {
+    const keys: string[] = [];
+    for (let i = months - 1; i >= 0; i -= 1) {
+      keys.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+    }
+    const since = Math.floor(Date.parse(`${keys[0]}-01T00:00:00Z`) / 1000);
+    const rows = await this.rows<{ month: string; subscriptions: string; redemptions: string; income: string }>(
+      `WITH flows AS (
+         SELECT to_char(to_timestamp(decided_at) AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+                CASE WHEN kind = 0 THEN amount ELSE 0 END AS subscriptions,
+                CASE WHEN kind = 1 THEN settled ELSE 0 END AS redemptions,
+                0::numeric AS income
+           FROM ${this.s}.desk_request WHERE status = 1 AND decided_at >= $1
+         UNION ALL
+         SELECT to_char(to_timestamp(timestamp) AT TIME ZONE 'UTC', 'YYYY-MM'), 0, 0, amount
+           FROM ${this.s}.distribution WHERE timestamp >= $1
+       )
+       SELECT month, sum(subscriptions)::numeric(78,0)::text AS subscriptions,
+              sum(redemptions)::numeric(78,0)::text AS redemptions, sum(income)::numeric(78,0)::text AS income
+         FROM flows GROUP BY month`,
+      [since],
+    );
+    const byMonth = new Map(rows.map((r) => [r.month, r]));
+    return keys.map((month) => ({
+      month,
+      subscriptions: byMonth.get(month)?.subscriptions ?? "0",
+      redemptions: byMonth.get(month)?.redemptions ?? "0",
+      income: byMonth.get(month)?.income ?? "0",
+    }));
+  }
+
+  /** Registered investors whose KYC has lapsed, or lapses within `noticeSeconds` of `now`. */
+  async kycExpiry(now: number, noticeSeconds: number) {
+    const [row] = await this.rows<{ expiringSoon: number; expired: number }>(
+      `SELECT count(*) FILTER (WHERE registered AND expires_at > $1 AND expires_at <= $2)::int AS expiring_soon,
+              count(*) FILTER (WHERE registered AND expires_at <= $1)::int AS expired
+         FROM ${this.s}.investor`,
+      [now, now + noticeSeconds],
+    );
+    return row ?? { expiringSoon: 0, expired: 0 };
+  }
+
+  /** When the oldest item in each work queue arrived (unix seconds; null when the queue is empty). */
+  async queueAges() {
+    const [row] = await this.rows<{ oldestRequestAt: string | null; oldestKycAt: string | null }>(
+      `SELECT (SELECT min(created_at)::text FROM ${this.s}.desk_request WHERE status = 0) AS oldest_request_at,
+              (SELECT floor(extract(epoch FROM min(submitted_at)))::bigint::text
+                 FROM app.kyc_application WHERE status = 'SUBMITTED') AS oldest_kyc_at`,
+    );
+    return row ?? { oldestRequestAt: null, oldestKycAt: null };
+  }
+
+  // ---- Raw records for statements and reports ---------------------------------------------
+
+  /** Every share movement to or from a wallet, with its position in the chain. */
+  walletTransfers(wallet: string) {
+    return this.rows<{
+      token: string;
+      fromAccount: string;
+      toAccount: string;
+      amount: string;
+      timestamp: string;
+      blockNumber: string;
+      logIndex: number;
+      txHash: string;
+    }>(
+      `SELECT t.token, t.from_account, t.to_account, t.amount::text, t.timestamp::text, t.block_number::text,
+              split_part(t.id, '-', 2)::int AS log_index, t.tx_hash
+         FROM ${this.s}.share_transfer t
+        WHERE t.from_account = $1 OR t.to_account = $1
+        ORDER BY t.block_number, log_index`,
+      [wallet.toLowerCase()],
+    );
+  }
+
+  /** Distributions of the given assets paid up to `to` (unix seconds), with their chain position. */
+  distributionsFor(tokens: string[], to: number) {
+    return this.rows<{
+      token: string;
+      distributionId: string;
+      amount: string;
+      totalSupply: string;
+      timestamp: string;
+      blockNumber: string;
+      logIndex: number;
+      txHash: string;
+    }>(
+      `SELECT d.token, d.distribution_id::text, d.amount::text, d.total_supply::text, d.timestamp::text,
+              x.block_number::text, x.log_index, d.tx_hash
+         FROM ${this.s}.distribution d
+         JOIN ${this.s}.activity x ON x.id = d.id
+        WHERE d.token = ANY($1) AND d.timestamp <= $2
+        ORDER BY x.block_number, x.log_index`,
+      [tokens, to],
+    );
+  }
+
+  /** Valuations of the given assets published up to `to` (unix seconds). */
+  valuationsFor(tokens: string[], to: number) {
+    return this.rows<{ token: string; navPerShare: string; timestamp: string; blockNumber: string }>(
+      `SELECT token, nav_per_share::text, timestamp::text, block_number::text
+         FROM ${this.s}.valuation WHERE token = ANY($1) AND timestamp <= $2
+        ORDER BY timestamp, block_number`,
+      [tokens, to],
+    );
+  }
+
+  walletClaims(wallet: string) {
+    return this.rows<{ token: string; amount: string; timestamp: string; txHash: string }>(
+      `SELECT token, amount::text, timestamp::text, tx_hash FROM ${this.s}.income_claim
+        WHERE account = $1 ORDER BY timestamp`,
+      [wallet.toLowerCase()],
+    );
+  }
+
+  /** Approved desk requests for a wallet, with the cash each one settled. */
+  walletSettlements(wallet: string) {
+    return this.rows<{ decidedTx: string; kind: number; amount: string; settled: string }>(
+      `SELECT decided_tx, kind, amount::text, settled::text FROM ${this.s}.desk_request
+        WHERE account = $1 AND status = 1 AND decided_tx IS NOT NULL`,
+      [wallet.toLowerCase()],
+    );
+  }
+
+  assetsByToken(tokens: string[]) {
+    return this.rows<{ token: string; name: string; symbol: string; assetClass: number }>(
+      `SELECT token, name, symbol, asset_class FROM ${this.s}.asset WHERE token = ANY($1) ORDER BY asset_id`,
+      [tokens],
+    );
+  }
+
+  /** Share register movements for reports, optionally for one asset and a time window. */
+  registerMovements(params: Window) {
+    const { where, args } = windowFilter("t.token", "t.timestamp", params);
+    return this.rows<{
+      timestamp: string;
+      symbol: string;
+      kind: string;
+      fromAccount: string;
+      toAccount: string;
+      amount: string;
+      blockNumber: string;
+      txHash: string;
+    }>(
+      `SELECT t.timestamp::text, a.symbol, t.kind, t.from_account, t.to_account, t.amount::text,
+              t.block_number::text, t.tx_hash
+         FROM ${this.s}.share_transfer t JOIN ${this.s}.asset a ON a.token = t.token
+        ${where} ORDER BY t.block_number, t.id`,
+      args,
+    );
+  }
+
+  /** Income distributions for reports. */
+  distributionReport(params: Window) {
+    const { where, args } = windowFilter("d.token", "d.timestamp", params);
+    return this.rows<{
+      timestamp: string;
+      symbol: string;
+      distributionId: string;
+      amount: string;
+      totalSupply: string;
+      statementHash: string;
+      txHash: string;
+    }>(
+      `SELECT d.timestamp::text, a.symbol, d.distribution_id::text, d.amount::text, d.total_supply::text,
+              d.statement_hash, d.tx_hash
+         FROM ${this.s}.distribution d JOIN ${this.s}.asset a ON a.token = d.token
+        ${where} ORDER BY d.timestamp, d.id`,
+      args,
+    );
+  }
+
+  /** Issuance-desk requests for reports, by the time they were made. */
+  requestReport(params: Window) {
+    const { where, args } = windowFilter("r.token", "r.created_at", params);
+    return this.rows<{
+      id: string;
+      kind: number;
+      status: number;
+      symbol: string;
+      account: string;
+      requestedBy: string;
+      amount: string;
+      minimumOut: string;
+      settled: string | null;
+      reason: string | null;
+      decidedBy: string | null;
+      createdAt: string;
+      decidedAt: string | null;
+      createdTx: string;
+      decidedTx: string | null;
+    }>(
+      `SELECT r.id::text, r.kind, r.status, a.symbol, r.account, r.requested_by, r.amount::text,
+              r.minimum_out::text, r.settled::text, r.reason, r.decided_by, r.created_at::text,
+              r.decided_at::text, r.created_tx, r.decided_tx
+         FROM ${this.s}.desk_request r JOIN ${this.s}.asset a ON a.token = r.token
+        ${where} ORDER BY r.id`,
+      args,
+    );
+  }
+}
+
+/** Report filter: one asset and a window in unix seconds, all optional. */
+export type Window = { token?: string; from?: number; to?: number };
+
+function windowFilter(tokenColumn: string, timeColumn: string, w: Window) {
+  const parts: string[] = [];
+  const args: unknown[] = [];
+  if (w.token) parts.push(`${tokenColumn} = $${args.push(w.token.toLowerCase())}`);
+  if (w.from !== undefined) parts.push(`${timeColumn} >= $${args.push(w.from)}`);
+  if (w.to !== undefined) parts.push(`${timeColumn} <= $${args.push(w.to)}`);
+  return { where: parts.length ? `WHERE ${parts.join(" AND ")}` : "", args };
 }

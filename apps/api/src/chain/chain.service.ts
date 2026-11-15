@@ -99,6 +99,15 @@ export class ChainService {
     return new Date(Number(block.timestamp) * 1000);
   }
 
+  /**
+   * The platform's "now": the later of the wall clock and the chain clock. Expiry dates written to
+   * the registry must be in the future for both, and a back-dated local chain runs behind.
+   */
+  async now(): Promise<Date> {
+    const chainNow = await this.chainTime();
+    return new Date(Math.max(Date.now(), chainNow.getTime()));
+  }
+
   /** True for platform contracts and listed asset tokens. */
   async isPlatformContract(address: Address): Promise<boolean> {
     const d = this.deployment;

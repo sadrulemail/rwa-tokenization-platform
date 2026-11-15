@@ -95,6 +95,46 @@ accrue:   owed[a] += balance[a] × (incomePerShare − paid[a]) / 1e36 ; paid[a]
 claim:    pay owed[a] in stablecoin
 ```
 
+## KYC renewal
+
+```mermaid
+sequenceDiagram
+  participant O as Compliance officer
+  participant API
+  participant R as IdentityRegistry
+  participant X as Indexer
+  API->>X: read registry wallets and holdings, flag KYC near expiry
+  O->>API: POST /compliance/investors/:wallet/renew {validityDays, note}
+  API->>R: updateInvestor(wallet, country, tier, new expiry) from the registrar wallet
+  API->>API: audit KYC_RENEWED with the note, previous expiry and tx hash
+  R-->>X: InvestorUpdated, so the register shows the new expiry
+```
+
+Expiry is measured against the later of the wall clock and the chain clock, so a back-dated local chain and a
+live network behave the same. A lapsed investor keeps their shares and unclaimed income, but the token refuses
+transfers to and from the wallet until KYC is renewed.
+
+## Statements and reports
+
+An account statement is computed on request from indexed records; nothing is stored.
+
+```text
+opening shares   = Σ transfers in − out before `from`
+movements        = mints (subscription | allocation), burns (redemption), transfers in/out, within the period
+cash             = desk request settled in the same transaction: payment for a subscription, payout for a redemption
+income earned    = Σ distributions in the period: balance before the deposit × ⌊amount × 1e36 / supply⌋ / 1e36
+income received  = Σ claims in the period
+values           = shares × NAV in force at the start and end of the period (latest valuation at or before)
+```
+
+Ordering uses block number and log index, so a balance "before a distribution" is exact even within a day.
+The arithmetic is a pure function (`apps/api/src/statements/statement.ts`) covered by unit tests.
+
+Reports are CSV files streamed from the same read models. Amounts are written as decimals, times as ISO 8601
+UTC, text that a spreadsheet would run as a formula is neutralised, and a UTF-8 byte-order mark keeps
+accented names intact in Excel. Each export appends a `REPORT_EXPORTED` entry to the audit log with the
+report name, filters and row count.
+
 ## Clones instead of upgradeable proxies
 
 Each asset gets an EIP-1167 clone of a fixed implementation. Clones are cheap to deploy and cannot be
@@ -117,3 +157,20 @@ the KYC source, sits behind addresses the admin can repoint (`setCompliance`, `s
 
 `asset`, `valuation`, `holding`, `share_transfer`, `distribution`, `income_claim`, `desk_request`,
 `investor`, `compliance_rules`, `activity`. Amount columns are `numeric(78,0)` and keep full precision.
+
+## API surface
+
+| Area | Routes | Roles |
+|---|---|---|
+| Sign-in | `GET /auth/nonce`, `POST /auth/verify`, `GET /auth/me` | public, then any |
+| Onboarding | `GET /kyc/me`, `POST /kyc/applications` | investor |
+| Compliance | `GET /compliance/applications[/:id]`, `POST …/approve`, `POST …/reject` | officer (admin reads) |
+| Investor register | `GET /compliance/investors`, `POST /compliance/investors/:wallet/renew`, `POST …/revoke` | officer (admin reads) |
+| Statements | `GET /statements`, `GET /statements/csv` | investor (own); admin, officer, treasury (any) |
+| Reports | `GET /reports/cap-table`, `register`, `distributions`, `requests` | admin, officer, asset manager, treasury |
+| Reports (personal data) | `GET /reports/investors`, `GET /reports/audit` | admin, officer |
+| Market | `GET /market/*`, `GET /portfolio`, `GET /dashboard` | public reads; holders and dashboard for staff |
+| Audit | `GET /audit`, `GET /audit/actions`, `GET /audit/verify`, `POST /audit/onchain` | admin, officer; any signed-in user records own transactions |
+| Health | `GET /health`, `GET /health/ready` | public |
+
+The full reference, with request and response schemas, is served at `/docs`.

@@ -1,6 +1,6 @@
 {
   "name": "rwa-tokenization-platform",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Tokenize real estate, private credit and fund shares with KYC-gated ownership, income distribution and audit trail.",
   "license": "MIT",

@@ -15,6 +15,8 @@ export type AuditInput = Omit<HashableEntry, "occurredAt" | "details" | "txHash"
 
 const AUDIT_LOCK = 774_211; // pg advisory lock key that serialises appends
 
+export type AuditFilter = { entityType?: string; actor?: string; action?: string; from?: number; to?: number };
+
 @Injectable()
 export class AuditService {
   constructor(
@@ -82,12 +84,33 @@ export class AuditService {
     }
   }
 
-  async list(params: { limit: number; before?: string; entityType?: string; actor?: string }) {
-    const qb = this.db.getRepository(AuditLog).createQueryBuilder("a").orderBy("a.id", "DESC").take(params.limit);
+  /** Newest first. `before` is an entry id for paging; from/to are unix seconds. */
+  async list(params: AuditFilter & { limit: number; before?: string }) {
+    const qb = this.filtered(params).orderBy("a.id", "DESC").take(params.limit);
     if (params.before) qb.andWhere("a.id < :before", { before: params.before });
+    return qb.getMany();
+  }
+
+  /** Entries matching the filter in chain order, for export. */
+  async export(params: AuditFilter, max = 50_000) {
+    return this.filtered(params).orderBy("a.id", "ASC").take(max).getMany();
+  }
+
+  /** Distinct action names, for filter menus. */
+  async actions(): Promise<string[]> {
+    const rows: { action: string }[] = await this.db.query("SELECT DISTINCT action FROM app.audit_log ORDER BY action");
+    return rows.map((r) => r.action);
+  }
+
+  private filtered(params: AuditFilter) {
+    const qb = this.db.getRepository(AuditLog).createQueryBuilder("a");
     if (params.entityType) qb.andWhere("a.entity_type = :t", { t: params.entityType });
     if (params.actor) qb.andWhere("a.actor_wallet = :w", { w: params.actor.toLowerCase() });
-    return qb.getMany();
+    if (params.action) qb.andWhere("a.action = :action", { action: params.action });
+    if (params.from !== undefined) qb.andWhere("a.occurred_at >= to_timestamp(:from)", { from: params.from });
+    // `to` is the last whole second of the window; entries carry milliseconds.
+    if (params.to !== undefined) qb.andWhere("a.occurred_at < to_timestamp(:end)", { end: params.to + 1 });
+    return qb;
   }
 
   /** Recomputes the whole chain. Returns the first broken entry, if any. */

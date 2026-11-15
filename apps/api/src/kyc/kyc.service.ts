@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { countryByAlpha2, INVESTOR_TIERS } from "@rwa/contracts";
+import { countryByAlpha2, countryByNumeric, INVESTOR_TIERS } from "@rwa/contracts";
 import { getAddress } from "viem";
 import { In, Not, type Repository } from "typeorm";
 
@@ -16,10 +16,28 @@ import type { SessionUser } from "../common/auth.decorators";
 import { PiiCipher } from "../common/pii-cipher";
 import { APP_CONFIG, type AppConfig } from "../config";
 import { KycApplication } from "../database/entities";
-import type { ApproveKycDto, SubmitKycDto } from "./kyc.dto";
+import type { MarketService } from "../market/market.service";
+import type { ApproveKycDto, RenewKycDto, SubmitKycDto } from "./kyc.dto";
 import { ScreeningService } from "./screening.service";
 
 const DAY_MS = 86_400_000;
+
+export type RegisterEntry = {
+  wallet: string;
+  fullName: string | null;
+  email: string | null;
+  country: { numeric: number; alpha2: string | null; name: string | null };
+  tier: number;
+  kycStatus: "ACTIVE" | "EXPIRING" | "EXPIRED" | "REVOKED";
+  expiresAt: string;
+  daysToExpiry: number;
+  registeredAt: string;
+  positions: number;
+  value: string;
+  incomeClaimed: string;
+  applicationId: string | null;
+  approvedBy: string | null;
+};
 
 @Injectable()
 export class KycService {
@@ -209,6 +227,83 @@ export class KycService {
       txHash,
     });
     return this.view(app, true);
+  }
+
+  /**
+   * Periodic KYC refresh: the officer confirms the investor's file is still current and extends the
+   * expiry in the identity registry. Category and country stay as approved.
+   */
+  async renew(officer: SessionUser, wallet: string, dto: RenewKycDto) {
+    const app = await this.latest(wallet);
+    if (!app || app.status !== "APPROVED") {
+      throw new NotFoundException("Only an approved investor can be renewed. A revoked investor must apply again.");
+    }
+    const tier = app.approvedTier ?? app.requestedTier;
+    const now = await this.chain.now();
+    const expiresAt = new Date(now.getTime() + dto.validityDays * DAY_MS);
+    const previous = app.kycExpiresAt;
+    const txHash = await this.chain.registerInvestor(getAddress(app.wallet), app.countryNumeric, tier, expiresAt);
+    app.kycExpiresAt = expiresAt;
+    await this.applications.save(app);
+    await this.audit.append({
+      actorWallet: officer.wallet,
+      actorRole: officer.role,
+      action: "KYC_RENEWED",
+      entityType: "KYC_APPLICATION",
+      entityId: app.id,
+      summary: `Renewed KYC of ${app.wallet} until ${expiresAt.toISOString().slice(0, 10)}: ${dto.note}`,
+      details: { wallet: app.wallet, tier, previousExpiry: previous?.toISOString() ?? null },
+      txHash,
+    });
+    return this.view(app, true);
+  }
+
+  /**
+   * Investor register: every wallet in the identity registry, with the investor's name and contact
+   * from their latest application, holdings, and where their KYC stands.
+   */
+  async register(
+    positions: Awaited<ReturnType<MarketService["investorPositions"]>>,
+    options: { maskContact: boolean },
+  ): Promise<RegisterEntry[]> {
+    const latest = await this.applications
+      .createQueryBuilder("a")
+      .distinctOn(["a.wallet"])
+      .orderBy("a.wallet")
+      .addOrderBy("a.submittedAt", "DESC")
+      .getMany();
+    const byWallet = new Map(latest.map((a) => [a.wallet, a]));
+    const now = Math.floor((await this.chain.now()).getTime() / 1000);
+    const notice = this.config.kycNoticeDays * 86_400;
+
+    return positions.map((p) => {
+      const app = byWallet.get(p.wallet);
+      const expiresAt = Number(p.expiresAt);
+      const kycStatus: RegisterEntry["kycStatus"] = !p.registered
+        ? "REVOKED"
+        : expiresAt <= now
+          ? "EXPIRED"
+          : expiresAt - now <= notice
+            ? "EXPIRING"
+            : "ACTIVE";
+      const email = app ? this.cipher.decrypt(app.emailEnc) : null;
+      return {
+        wallet: p.wallet,
+        fullName: app ? this.cipher.decrypt(app.fullNameEnc) : null,
+        email: email && options.maskContact ? email.replace(/^(.).*(@.*)$/, "$1•••$2") : email,
+        country: { numeric: p.country, alpha2: countryByNumeric(p.country)?.alpha2 ?? null, name: countryByNumeric(p.country)?.name ?? null },
+        tier: p.tier,
+        kycStatus,
+        expiresAt: p.expiresAt,
+        daysToExpiry: Math.floor((expiresAt - now) / 86_400),
+        registeredAt: p.registeredAt,
+        positions: p.positions,
+        value: p.value,
+        incomeClaimed: p.incomeClaimed,
+        applicationId: app?.id ?? null,
+        approvedBy: app?.reviewedBy ?? null,
+      };
+    });
   }
 
   private async find(id: string) {

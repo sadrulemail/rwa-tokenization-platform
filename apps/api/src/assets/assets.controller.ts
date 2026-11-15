@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Inject, NotFoundException, Param, ParseUUIDPipe, Post } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
 import { InjectRepository } from "@nestjs/typeorm";
 import { ASSET_CLASSES } from "@rwa/contracts";
 import { Type } from "class-transformer";
@@ -79,6 +80,7 @@ class CreateProfileDto {
  * Off-chain asset descriptions. The asset manager creates a profile first, then passes the returned
  * metadata URI and document hash to AssetFactory.createAsset from their wallet.
  */
+@ApiTags("Asset profiles")
 @Controller()
 export class AssetsController {
   constructor(

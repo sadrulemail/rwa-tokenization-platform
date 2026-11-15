@@ -12,7 +12,7 @@ import { formatDate } from "@/lib/format";
 import { useKycApplication, useKycApplications } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 
-type Filter = "SUBMITTED" | "APPROVED" | "REJECTED" | "ALL";
+type Filter = "SUBMITTED" | "APPROVED" | "REJECTED" | "REVOKED" | "ALL";
 const STATUS_TONE = { SUBMITTED: "amber", APPROVED: "teal", REJECTED: "rose", REVOKED: "slate" } as const;
 const RISK_TONE = { LOW: "teal", MEDIUM: "amber", HIGH: "rose" } as const;
 const SOURCE_LABEL: Record<string, string> = {
@@ -49,6 +49,7 @@ export default function KycReviewPage() {
                 { id: "SUBMITTED", label: "To review" },
                 { id: "APPROVED", label: "Approved" },
                 { id: "REJECTED", label: "Rejected" },
+                { id: "REVOKED", label: "Revoked" },
                 { id: "ALL", label: "All" },
               ]}
             />

@@ -54,6 +54,34 @@ export function formatDate(unixSeconds: Amount | number | Date, withTime = false
   }).format(date);
 }
 
+/** "15 Nov 2026" in UTC, for statements and reports whose periods are UTC days. */
+export function formatUtcDate(unixSeconds: number | string): string {
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(Number(unixSeconds) * 1000),
+  );
+}
+
+/** How long ago `since` was, relative to `now` (both unix seconds): "45 min", "6 h", "3 days". */
+export function formatAge(since: number, now: number): string {
+  const seconds = Math.max(0, now - since);
+  if (seconds < 3_600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  if (seconds < 86_400) return `${Math.round(seconds / 3_600)} h`;
+  const days = Math.floor(seconds / 86_400);
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
+/** "YYYY-MM-DD" (UTC) for date inputs and API filters. */
+export function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+/** "Nov 2026" for a "2026-11" month key. */
+export function formatMonth(key: string): string {
+  return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(`${key}-01T00:00:00Z`),
+  );
+}
+
 /** Parses user input like "1,250.5" into token units; null when invalid. */
 export function parseAmount(input: string, decimals: number): bigint | null {
   const clean = input.replace(/,/g, "").trim();

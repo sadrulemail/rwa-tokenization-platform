@@ -1,8 +1,10 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from "@nestjs/common";
-import { Matches } from "class-validator";
+import { ApiTags } from "@nestjs/swagger";
+import { IsIn, IsOptional, Matches } from "class-validator";
 
 import { CurrentUser, Roles, type SessionUser } from "../common/auth.decorators";
-import { ApproveKycDto, DecisionReasonDto, ListApplicationsQuery, SubmitKycDto } from "./kyc.dto";
+import { MarketService } from "../market/market.service";
+import { ApproveKycDto, DecisionReasonDto, ListApplicationsQuery, RenewKycDto, SubmitKycDto } from "./kyc.dto";
 import { KycService } from "./kyc.service";
 
 class WalletParam {
@@ -10,7 +12,14 @@ class WalletParam {
   wallet: string;
 }
 
+class RegisterQuery {
+  @IsOptional()
+  @IsIn(["ACTIVE", "EXPIRING", "EXPIRED", "REVOKED"])
+  kycStatus?: "ACTIVE" | "EXPIRING" | "EXPIRED" | "REVOKED";
+}
+
 /** Investor side of onboarding. */
+@ApiTags("Investor onboarding")
 @Controller("kyc")
 export class KycController {
   constructor(private readonly kyc: KycService) {}
@@ -27,11 +36,15 @@ export class KycController {
   }
 }
 
-/** Compliance officer review queue. */
+/** Compliance officer review queue and investor register. */
+@ApiTags("Compliance")
 @Controller("compliance")
 @Roles("COMPLIANCE_OFFICER", "ADMIN")
 export class ComplianceController {
-  constructor(private readonly kyc: KycService) {}
+  constructor(
+    private readonly kyc: KycService,
+    private readonly market: MarketService,
+  ) {}
 
   @Get("applications")
   list(@Query() query: ListApplicationsQuery) {
@@ -57,6 +70,20 @@ export class ComplianceController {
     @Body() body: DecisionReasonDto,
   ) {
     return this.kyc.reject(user, id, body.reason);
+  }
+
+  /** Every registered investor with KYC status (ACTIVE, EXPIRING, EXPIRED, REVOKED) and holdings. */
+  @Get("investors")
+  async investors(@Query() query: RegisterQuery) {
+    const register = await this.kyc.register(await this.market.investorPositions(), { maskContact: false });
+    return query.kycStatus ? register.filter((r) => r.kycStatus === query.kycStatus) : register;
+  }
+
+  /** Extends an approved investor's KYC in the identity registry after a periodic review. */
+  @Post("investors/:wallet/renew")
+  @Roles("COMPLIANCE_OFFICER")
+  renew(@CurrentUser() user: SessionUser, @Param() params: WalletParam, @Body() body: RenewKycDto) {
+    return this.kyc.renew(user, params.wallet, body);
   }
 
   @Post("investors/:wallet/revoke")

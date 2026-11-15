@@ -2,7 +2,8 @@
 
 Tokenize real estate, private credit and investment-fund shares on an EVM chain, with KYC-gated ownership,
 on-chain transfer rules, stablecoin income distribution, maker-checker approvals and a tamper-evident
-audit trail.
+audit trail. The back office covers what an operator runs every day: the investor register and KYC
+renewals, account statements, CSV reports for fund administration and auditors, and an operations dashboard.
 
 ![Marketplace](docs/screenshots/marketplace.jpg)
 
@@ -10,10 +11,12 @@ audit trail.
 |---|---|
 | **Contracts** | Solidity 0.8.28, OpenZeppelin 5.4, Foundry: 7 contracts, 74 tests (unit, fuzz, invariant), 99% line coverage, Slither clean |
 | **Standards** | ERC-20 shares with ERC-3643 style controls · ERC-721 asset deeds · EIP-1167 clones · EIP-4361 sign-in |
-| **Backend** | NestJS + TypeORM + PostgreSQL: wallet sign-in, KYC review with encrypted PII, hash-chained audit log |
+| **Backend** | NestJS + TypeORM + PostgreSQL: wallet sign-in, KYC review with encrypted PII, investor register, statements, CSV reports, hash-chained audit log, OpenAPI reference |
 | **Indexer** | Ponder: every platform event into PostgreSQL within a second |
-| **Frontend** | Next.js 16, wagmi, viem, RainbowKit, Tailwind, Recharts: investor portal and operations console |
+| **Frontend** | Next.js 16, wagmi, viem, RainbowKit, Tailwind, Recharts: investor portal and operations console, white-label branding |
 | **Chains** | Anvil locally; one deploy script for Arbitrum Sepolia and Polygon Amoy (any EVM chain) |
+
+Release notes are in [CHANGELOG.md](CHANGELOG.md); the [user guide](docs/USER_GUIDE.md) walks through each role.
 
 ## What it does
 
@@ -26,16 +29,23 @@ audit trail.
 | Dividend / rental income distribution | Pull-based income per share in a USDC-style stablecoin: constant gas per payment, correct across transfers |
 | Valuation and transaction history dashboard | NAV history charts, income history, share register, portfolio, cap table, live activity feed |
 | Admin approval, redemption and audit trail | Maker-checker desk for subscriptions, redemptions and allocations; append-only hash-chained audit log + indexed chain events |
+| Investor register and periodic KYC | Register of every verified, lapsed and revoked investor with holdings; renewal flagged before expiry; renew or revoke in the identity registry with a reason in the audit trail |
+| Investor statements | Any period: opening and closing positions at NAV, subscriptions, redemptions, transfers, cash, income earned and received; printable, CSV |
+| Reporting | CSV exports of cap table, share register, distributions, desk requests, investor register and audit trail; each export audited |
 
 ## Screens
 
 | Asset detail | Portfolio |
 |---|---|
 | ![Asset](docs/screenshots/asset-detail.jpg) | ![Portfolio](docs/screenshots/portfolio.jpg) |
+| **Account statement** | **Investor register** |
+| ![Statement](docs/screenshots/statement.jpg) | ![Investor register](docs/screenshots/investors.jpg) |
 | **KYC review** | **Maker-checker approvals** |
 | ![KYC](docs/screenshots/kyc-review.jpg) | ![Approvals](docs/screenshots/approvals.jpg) |
-| **Operations overview** | **Audit trail** |
-| ![Operations](docs/screenshots/operations.jpg) | ![Audit trail](docs/screenshots/audit-trail.jpg) |
+| **Operations overview** | **Reports** |
+| ![Operations](docs/screenshots/operations.jpg) | ![Reports](docs/screenshots/reports.jpg) |
+| **Audit trail** | |
+| ![Audit trail](docs/screenshots/audit-trail.jpg) | |
 
 ## Architecture
 
@@ -127,6 +137,25 @@ exceed deposits and that the token always holds enough stablecoin for every clai
   signed-in wallet, addressed to a platform contract.
 * **On-chain events** from every contract are indexed in order into the `activity` table.
 
+### Back office
+
+| Screen | For | What it does |
+|---|---|---|
+| Operations overview | All staff | Work queues with the age of the oldest item, KYC renewals due, 12 months of subscriptions, redemptions and income, audit-chain status |
+| Investors | Admin, compliance officer | Investor register with KYC standing (active, renewal due, lapsed, revoked), holdings at NAV and income; renew KYC, revoke a wallet, open a statement |
+| Reports | Admin, officer, asset manager, treasury | CSV exports filtered by asset and period; every export is recorded in the audit trail |
+| Statements | Investors (own), admin, officer, treasury | Account statement for any period, printable and as CSV |
+| Audit trail | Admin, compliance officer | Filter by action and date, page back through history, export with hashes |
+
+Statements are replayed from the on-chain share register, so they hold for any past date: income earned is
+each distribution at the balance held when it was paid, rounded down exactly as the token does.
+
+### API reference
+
+The API serves an OpenAPI reference at http://localhost:4000/docs (JSON at `/docs/openapi.json`). It is on by
+default outside production; set `API_DOCS=true` to publish it in production. `GET /health` is the liveness
+check and `GET /health/ready` checks the database, chain RPC and indexer tables (503 when any is down).
+
 ## Run it locally
 
 Prerequisites: Node.js 22.12+, pnpm 10, Docker, [Foundry](https://book.getfoundry.sh/getting-started/installation).
@@ -155,12 +184,24 @@ development accounts, so every role can be used without a browser extension:
 | Amelia Hart | Investor, UK, professional | holds all three assets |
 | Daniel Brooks | Investor, US, professional | blocked from the Reg S credit note |
 | Tan Mei Lin | Investor, Singapore, institutional | largest holder |
-| Lukas Weber | Investor, Germany, retail | cannot buy the professional-only note |
+| Lukas Weber | Investor, Germany, retail | cannot buy the professional-only note; KYC due for renewal |
 | Sofia Marino | Applicant | KYC rejected |
 | Rahim Chowdhury | Applicant | KYC waiting for review |
 
 No configuration is needed locally: every service has defaults for this setup. See each app's `.env.example`
-to override them.
+to override them. If port 8545 is taken, run the chain elsewhere with `ANVIL_PORT=8546 pnpm chain` and
+`ANVIL_PORT=8546 pnpm deploy:local`, then point the apps at it with `RPC_URL` and `NEXT_PUBLIC_RPC_URL`.
+
+### Branding
+
+The web app is white-label. Set these at build time (or as Docker build arguments):
+
+| Variable | Shown in |
+|---|---|
+| `NEXT_PUBLIC_BRAND_NAME` | header, page titles, statements |
+| `NEXT_PUBLIC_BRAND_TAGLINE` | header |
+| `NEXT_PUBLIC_OPERATOR_NAME` | footer and statements ("Operated by …") |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | footer |
 
 ### Run with Docker
 
@@ -197,14 +238,14 @@ for the web image. The API image runs with `NODE_ENV=production`, which requires
 pnpm contracts:test                        # 74 Foundry tests: unit, fuzz (1,000 runs), 6 invariants
 cd contracts && forge coverage --report summary --no-match-coverage "(test|script)/"
 cd contracts && python -m slither .        # 0 findings (config: contracts/slither.config.json)
-pnpm --filter @rwa/api test                # audit hash chain, PII encryption, screening, config
+pnpm --filter @rwa/api test                # audit hash chain, PII encryption, screening, config, statements, CSV
 pnpm --filter @rwa/web test                # formatting and pricing helpers
 pnpm typecheck && pnpm lint && pnpm build
 ```
 
 `pnpm seed` doubles as an end-to-end run: it signs in investors and staff with SIWE, submits and reviews KYC
-through the API, lists assets, subscribes, distributes income, transfers, freezes, redeems, and finally
-verifies the audit chain.
+through the API, lists assets, subscribes, distributes income, transfers, freezes, redeems, reads back the
+investor register, a statement and a cap-table export, and finally verifies the audit chain.
 
 Invariants checked over random call sequences: balances add up to supply; holder count matches non-zero
 balances; locked shares never exceed the balance; income held equals deposited minus claimed and covers
@@ -225,11 +266,12 @@ everything owed; only verified wallets hold shares; supply stays within the cap.
 ```
 contracts/            Foundry project: src/, test/ (unit, invariant), script/Deploy.s.sol, deployments/
 packages/contracts/   ABIs, deployment addresses and shared constants for every app
-apps/api/             NestJS API: auth (SIWE), kyc, audit, market read models, asset profiles
+apps/api/             NestJS API: auth (SIWE), kyc and investor register, statements, reports, audit,
+                      market read models, asset profiles
 apps/indexer/         Ponder config, schema and event handlers
-apps/web/             Next.js app: marketplace, asset pages, portfolio, verification, operations console
+apps/web/             Next.js app: marketplace, asset pages, portfolio, statements, verification, operations console
 scripts/              local chain, deploy, ABI export and the seed scenario
-docs/                 architecture, security notes, screenshots
+docs/                 architecture, security notes, user guide, screenshots
 ```
 
 ## Security notes

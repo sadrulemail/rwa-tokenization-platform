@@ -52,6 +52,7 @@ USER node
 EXPOSE 4000
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${PORT}/health" || exit 1
+# Readiness for orchestrators: GET /health/ready checks the database, chain RPC and indexer tables.
 CMD ["node", "dist/main.js"]
 
 # ---------------------------------------------------------------------------------------------------
@@ -87,12 +88,21 @@ ARG NEXT_PUBLIC_CHAIN_ID=31337
 ARG NEXT_PUBLIC_RPC_URL=http://127.0.0.1:8545
 ARG NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=
 ARG NEXT_PUBLIC_LOCAL_WALLETS=true
+# White-label settings (optional): product name, tagline, operating entity, support e-mail.
+ARG NEXT_PUBLIC_BRAND_NAME=
+ARG NEXT_PUBLIC_BRAND_TAGLINE=
+ARG NEXT_PUBLIC_OPERATOR_NAME=
+ARG NEXT_PUBLIC_SUPPORT_EMAIL=
 ENV NEXT_TELEMETRY_DISABLED=1 NEXT_OUTPUT=standalone \
     NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_CHAIN_ID=${NEXT_PUBLIC_CHAIN_ID} \
     NEXT_PUBLIC_RPC_URL=${NEXT_PUBLIC_RPC_URL} \
     NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID=${NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID} \
-    NEXT_PUBLIC_LOCAL_WALLETS=${NEXT_PUBLIC_LOCAL_WALLETS}
+    NEXT_PUBLIC_LOCAL_WALLETS=${NEXT_PUBLIC_LOCAL_WALLETS} \
+    NEXT_PUBLIC_BRAND_NAME=${NEXT_PUBLIC_BRAND_NAME} \
+    NEXT_PUBLIC_BRAND_TAGLINE=${NEXT_PUBLIC_BRAND_TAGLINE} \
+    NEXT_PUBLIC_OPERATOR_NAME=${NEXT_PUBLIC_OPERATOR_NAME} \
+    NEXT_PUBLIC_SUPPORT_EMAIL=${NEXT_PUBLIC_SUPPORT_EMAIL}
 RUN pnpm --filter @rwa/web build \
  && cp -r apps/web/public apps/web/.next/standalone/apps/web/public \
  && cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static

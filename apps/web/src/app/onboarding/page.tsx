@@ -12,6 +12,7 @@ import { apiFetch, type KycApplication } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 import { useOwnKyc } from "@/lib/queries";
 import { useSession } from "@/lib/session";
+import { useNow } from "@/lib/use-now";
 
 const SOURCES = [
   ["EMPLOYMENT_INCOME", "Employment income"],
@@ -32,8 +33,11 @@ export default function OnboardingPage() {
 
 function Onboarding() {
   const own = useOwnKyc();
+  const now = useNow();
   const app = own.data;
-  const showForm = !app || app.status === "REJECTED" || app.status === "REVOKED";
+  // An expired approval must be renewed with current details, so it gets the form again.
+  const expired = app?.status === "APPROVED" && !!app.expiresAt && new Date(app.expiresAt).getTime() < now;
+  const showForm = !app || app.status === "REJECTED" || app.status === "REVOKED" || expired;
 
   return (
     <>
@@ -61,8 +65,9 @@ function Onboarding() {
 }
 
 function Status({ app }: { app: KycApplication }) {
-  const expired = app.expiresAt && new Date(app.expiresAt) < new Date();
-  if (app.status === "APPROVED" && !expired) {
+  const now = useNow();
+  if (app.status === "APPROVED") {
+    const daysLeft = Math.floor((new Date(app.expiresAt!).getTime() - now) / 86_400_000);
     return (
       <Card className="p-6">
         <BadgeCheck className="h-8 w-8 text-teal-600" aria-hidden />
@@ -71,6 +76,14 @@ function Status({ app }: { app: KycApplication }) {
           Approved as a {INVESTOR_TIERS[app.approvedTier ?? 1]?.toLowerCase()} investor, resident in {app.country.name}. KYC valid until{" "}
           {formatDate(new Date(app.expiresAt!))}.
         </p>
+        {daysLeft <= 30 && (
+          <div className="mt-4">
+            <Notice tone="amber" title={`Renewal due in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}>
+              The compliance team reviews your file before it lapses. If your address, document or circumstances have
+              changed, tell them now. After expiry you can resubmit your details here.
+            </Notice>
+          </div>
+        )}
         <p className="mt-3 text-xs text-slate-500">
           Registry transaction <TxLink hash={app.txHash} />
         </p>
@@ -80,7 +93,7 @@ function Status({ app }: { app: KycApplication }) {
   return (
     <Card className="p-6">
       <Clock className="h-8 w-8 text-amber-500" aria-hidden />
-      <h2 className="mt-3 text-lg font-semibold text-slate-900">{expired ? "Your KYC has expired" : "Application under review"}</h2>
+      <h2 className="mt-3 text-lg font-semibold text-slate-900">Application under review</h2>
       <p className="mt-1 text-sm text-slate-600">
         Submitted {formatDate(new Date(app.submittedAt), true)} for {INVESTOR_TIERS[app.requestedTier]?.toLowerCase()} investor status.
         Automated screening: <span className="font-medium">{app.screening.recommendation.toLowerCase()}</span>.
@@ -130,6 +143,21 @@ function KycForm({ previous }: { previous: KycApplication | null }) {
     <Card>
       <CardHeader title="Your details" description="All fields are required." />
       <form onSubmit={submit} className="grid gap-4 p-5 sm:grid-cols-2">
+        {previous?.status === "APPROVED" && previous.expiresAt && (
+          <div className="sm:col-span-2">
+            <Notice tone="amber" title={`Your verification lapsed on ${formatDate(new Date(previous.expiresAt))}`}>
+              Submit your current details to renew it. Until it is renewed your wallet cannot receive or send shares;
+              your holdings and unclaimed income are safe.
+            </Notice>
+          </div>
+        )}
+        {previous?.status === "REVOKED" && (
+          <div className="sm:col-span-2">
+            <Notice tone="rose" title="Your verification was revoked">
+              {previous.decisionReason ?? "Contact the compliance team before you apply again."}
+            </Notice>
+          </div>
+        )}
         {previous?.status === "REJECTED" && (
           <div className="sm:col-span-2">
             <Notice tone="rose" title="Your previous application was not approved">

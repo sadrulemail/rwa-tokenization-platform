@@ -83,6 +83,19 @@ export class ApproveKycDto {
   overrideReason?: string;
 }
 
+export class RenewKycDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(30)
+  @Max(1095)
+  validityDays: number;
+
+  /** What the officer checked, for example "Annual refresh: address and sanctions re-screened". */
+  @IsString()
+  @Length(5, 500)
+  note: string;
+}
+
 export class DecisionReasonDto {
   @IsString()
   @Length(5, 500)

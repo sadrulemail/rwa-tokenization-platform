@@ -1,9 +1,10 @@
-import { Controller, Get, Global, Module } from "@nestjs/common";
+import { Controller, Get, Global, Module, ServiceUnavailableException } from "@nestjs/common";
+import { ApiTags } from "@nestjs/swagger";
 import { ConfigModule } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
 import { JwtModule } from "@nestjs/jwt";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
-import { TypeOrmModule } from "@nestjs/typeorm";
+import { SkipThrottle, ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { InjectDataSource, TypeOrmModule } from "@nestjs/typeorm";
 import { DataSource, type DataSourceOptions } from "typeorm";
 
 import { AssetsController } from "./assets/assets.controller";
@@ -22,6 +23,10 @@ import { KycService } from "./kyc/kyc.service";
 import { ScreeningService } from "./kyc/screening.service";
 import { MarketController } from "./market/market.controller";
 import { MarketService } from "./market/market.service";
+import { ReportsController } from "./reports/reports.controller";
+import { StatementsController } from "./statements/statements.controller";
+import { StatementsService } from "./statements/statements.service";
+import { VERSION } from "./version";
 
 @Global()
 @Module({
@@ -30,15 +35,45 @@ import { MarketService } from "./market/market.service";
 })
 class AppConfigModule {}
 
+@ApiTags("Health")
 @Controller("health")
 class HealthController {
-  constructor(private readonly chain: ChainService) {}
+  constructor(
+    private readonly chain: ChainService,
+    private readonly market: MarketService,
+    @InjectDataSource() private readonly db: DataSource,
+  ) {}
 
+  /** Liveness: the process is up. Reports the chain head when the RPC answers. */
   @Public()
+  @SkipThrottle()
   @Get()
   async health() {
     const block = await this.chain.publicClient.getBlockNumber().catch(() => null);
-    return { status: "ok", chainId: this.chain.chain.id, block: block?.toString() ?? null };
+    return { status: "ok", version: VERSION, chainId: this.chain.chain.id, block: block?.toString() ?? null };
+  }
+
+  /** Readiness: database, chain RPC and indexer tables all answer. 503 otherwise, for load balancers. */
+  @Public()
+  @SkipThrottle()
+  @Get("ready")
+  async ready() {
+    const check = async (fn: () => Promise<unknown>) => {
+      try {
+        await fn();
+        return "ok";
+      } catch (error) {
+        return (error as Error).message.split("\n")[0] ?? "failed";
+      }
+    };
+    const checks = {
+      database: await check(() => this.db.query("SELECT 1")),
+      chain: await check(() => this.chain.publicClient.getBlockNumber()),
+      indexer: await check(() => this.market.rows(`SELECT 1 FROM ${this.market.s}.asset LIMIT 1`)),
+    };
+    const ready = Object.values(checks).every((c) => c === "ok");
+    if (!ready) throw new ServiceUnavailableException({ status: "unavailable", checks });
+    return { status: "ready", version: VERSION, checks };
   }
 }
 
@@ -89,6 +124,8 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     AuditController,
     MarketController,
     AssetsController,
+    StatementsController,
+    ReportsController,
   ],
   providers: [
     ChainService,
@@ -97,6 +134,7 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     ScreeningService,
     KycService,
     MarketService,
+    StatementsService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

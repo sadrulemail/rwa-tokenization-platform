@@ -13,6 +13,7 @@ import { formatDate, formatShares, formatUsd, toNumber, USDC } from "@/lib/forma
 import { usePortfolio, useRequests } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { useTx } from "@/lib/tx";
+import { useNow } from "@/lib/use-now";
 
 const deployment = getDeployment(CHAIN_ID);
 const STATUS_TONE = ["amber", "teal", "rose", "slate"] as const;
@@ -28,6 +29,7 @@ export default function PortfolioPage() {
 function Portfolio() {
   const { address } = useAccount();
   const { me } = useSession();
+  const now = useNow();
   const portfolio = usePortfolio();
   const requests = useRequests();
   const tx = useTx();
@@ -70,8 +72,25 @@ function Portfolio() {
 
   return (
     <>
-      <PageHeader title="Portfolio" description="Positions are valued at each asset's latest published NAV." />
-      {me?.kyc?.status !== "APPROVED" && (
+      <PageHeader
+        title="Portfolio"
+        description="Positions are valued at each asset's latest published NAV."
+        action={
+          <Link href="/statements" className="text-sm font-medium text-teal-700 hover:underline">
+            Account statements
+          </Link>
+        }
+      />
+      {me?.kyc?.status === "EXPIRED" ? (
+        <div className="mb-6">
+          <Notice tone="rose" title="Your verification has lapsed">
+            Shares cannot move to or from your wallet until it is renewed.{" "}
+            <Link href="/onboarding" className="font-semibold underline">
+              Renew verification
+            </Link>
+          </Notice>
+        </div>
+      ) : me?.kyc?.status !== "APPROVED" ? (
         <div className="mb-6">
           <Notice tone="amber" title="Your wallet is not verified">
             <Link href="/onboarding" className="font-semibold underline">
@@ -80,7 +99,14 @@ function Portfolio() {
             to hold and receive shares.
           </Notice>
         </div>
-      )}
+      ) : me.kyc.expiresAt && new Date(me.kyc.expiresAt).getTime() - now < 30 * 86_400_000 ? (
+        <div className="mb-6">
+          <Notice tone="amber" title={`Verification renewal due by ${formatDate(new Date(me.kyc.expiresAt))}`}>
+            The compliance team will review your file. Tell them about any change to your address, document or
+            circumstances before then.
+          </Notice>
+        </div>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="grid grid-cols-2 gap-5 p-5 lg:col-span-2">

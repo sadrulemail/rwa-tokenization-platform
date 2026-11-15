@@ -1,6 +1,6 @@
 {
   "name": "@rwa/api",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Compliance and data API: wallet sign-in, KYC review, audit trail and read models.",
   "scripts": {
@@ -30,6 +30,7 @@
     "@nestjs/core": "^11.2.8",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.2.8",
+    "@nestjs/swagger": "11.4.7",
     "@nestjs/throttler": "^6.7.1",
     "@nestjs/typeorm": "^11.0.3",
     "@rwa/contracts": "workspace:*",

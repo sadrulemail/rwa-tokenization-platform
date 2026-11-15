@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import {
   type Activity,
@@ -14,7 +14,9 @@ import {
   type Holder,
   type KycApplication,
   type Portfolio,
+  type RegisterEntry,
   type ShareTransfer,
+  type Statement,
   type Summary,
   type Valuation,
 } from "./api";
@@ -91,5 +93,33 @@ export const useKycApplications = (status?: string) =>
 export const useKycApplication = (id?: string) =>
   usePrivate<KycApplication>(["kyc-app", id], `/compliance/applications/${id}`, !!id);
 export const useOwnKyc = () => usePrivate<KycApplication | null>(["kyc-own"], "/kyc/me");
-export const useAudit = () => usePrivate<AuditEntry[]>(["audit"], "/audit?limit=200");
 export const useAuditVerification = () => usePrivate<AuditVerification>(["audit-verify"], "/audit/verify");
+export const useAuditActions = () => usePrivate<string[]>(["audit-actions"], "/audit/actions");
+export const useRegister = () => usePrivate<RegisterEntry[]>(["register"], "/compliance/investors");
+
+export type AuditFilters = { action?: string; from?: string; to?: string };
+
+/** Audit entries, newest first, 100 per page; `fetchNextPage` loads older entries. */
+export function useAudit(filters: AuditFilters) {
+  const { token } = useSession();
+  return useInfiniteQuery({
+    queryKey: ["private", "audit", filters, token],
+    enabled: !!token,
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => {
+      const search = new URLSearchParams({ limit: "100" });
+      for (const [k, v] of Object.entries(filters)) if (v) search.set(k, v);
+      if (pageParam) search.set("before", pageParam);
+      return apiFetch<AuditEntry[]>(`/audit?${search}`, { token });
+    },
+    getNextPageParam: (last) => (last.length === 100 ? last[last.length - 1]!.id : undefined),
+    refetchInterval: 15_000,
+  });
+}
+
+/** Account statement for a period; staff pass the investor's wallet. */
+export function useStatement(params: { from: string; to: string; wallet?: string }) {
+  const search = new URLSearchParams({ from: params.from, to: params.to });
+  if (params.wallet) search.set("wallet", params.wallet);
+  return usePrivate<Statement>(["statement", params], `/statements?${search}`, !!params.from && !!params.to);
+}
