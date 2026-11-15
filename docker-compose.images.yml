@@ -25,7 +25,7 @@ services:
       retries: 10
 
   api:
-    image: sadrulemail/rwa-api:1.0.0
+    image: sadrulemail/rwa-api:1.1.0
     depends_on:
       postgres:
         condition: service_healthy
@@ -41,7 +41,7 @@ services:
       - "4000:4000"
 
   indexer:
-    image: sadrulemail/rwa-indexer:1.0.0
+    image: sadrulemail/rwa-indexer:1.1.0
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,7 +55,7 @@ services:
       - "42069:42069"
 
   web:
-    image: sadrulemail/rwa-web:1.0.0
+    image: sadrulemail/rwa-web:1.1.0
     depends_on:
       - api
     ports:

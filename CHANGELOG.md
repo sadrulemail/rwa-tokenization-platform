@@ -41,6 +41,8 @@ Back-office release: what an operator needs to run the platform day to day, beyo
 - `pnpm deploy:local` follows `ANVIL_PORT`, like `pnpm chain`, so the stack can run beside another local node.
 - `pnpm seed` approves one investor for 30 days so the register shows a renewal case, waits for the indexer
   to reach the chain head, then reads back the register, a statement and a cap-table export.
+- Docker images `sadrulemail/rwa-api`, `rwa-indexer` and `rwa-web` are published as `1.1.0` (and `latest`);
+  `docker-compose.images.yml` runs them.
 
 ### Fixed
 
