@@ -12,14 +12,14 @@ import {BaseTest} from "../Base.t.sol";
 
 contract AssetFactoryRegistryTest is BaseTest {
     function test_CreateAssetWiresTokenComplianceAndDeed() public view {
-        assertEq(token.name(), "Harbourview Residences");
-        assertEq(token.symbol(), "HBVR");
+        assertEq(token.name(), "Gulshan Lakeview Office Tower");
+        assertEq(token.symbol(), "GLOT");
         assertEq(token.decimals(), 18);
         assertEq(token.assetId(), assetId);
         assertEq(token.assetRegistry(), address(registry));
         assertEq(address(token.compliance()), address(compliance));
         assertEq(address(token.identityRegistry()), address(identity));
-        assertEq(address(token.settlementToken()), address(usdc));
+        assertEq(address(token.settlementToken()), address(cash));
         assertEq(token.maxSupply(), MAX_SUPPLY);
         assertEq(token.navPerShare(), NAV);
 

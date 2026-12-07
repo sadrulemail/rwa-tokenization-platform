@@ -12,6 +12,7 @@ import {
 
 import { EXPLORER_URL } from "@/lib/env";
 import { shortAddress, walletLabel } from "@/lib/format";
+import { translate } from "@/lib/i18n";
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
@@ -224,7 +225,7 @@ export function AddressTag({ address, full }: { address?: string | null; full?: 
       <span className="font-mono text-xs text-slate-500">{full ? address : shortAddress(address)}</span>
       <button
         type="button"
-        aria-label="Copy address"
+        aria-label={translate("common.copyAddress")}
         className="text-slate-400 hover:text-slate-700"
         onClick={() => {
           void navigator.clipboard?.writeText(address);

@@ -204,7 +204,7 @@ contract AssetTokenTest is BaseTest {
     }
 
     function test_RecoverWalletMovesEverything() public {
-        _deposit(1500e6); // 1.00 USDC per share
+        _deposit(1500e6); // 1.00 taka per share
         vm.prank(alice);
         desk.requestRedemption(address(token), 200e18, 0);
         vm.prank(officer);

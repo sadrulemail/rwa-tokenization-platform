@@ -13,7 +13,7 @@ const ME = "0x00000000000000000000000000000000000000aa";
 const OTHER = "0x00000000000000000000000000000000000000bb";
 const TOKEN = "0x00000000000000000000000000000000000000c1";
 const sh = (n: number) => BigInt(n) * 10n ** 18n; // shares, 18 decimals
-const usd = (n: number) => BigInt(Math.round(n * 1e6)); // stablecoin, 6 decimals
+const usd = (n: number) => BigInt(Math.round(n * 1e6)); // settlement token (taka), 6 decimals
 
 const DAY = 86_400;
 const T0 = 1_750_000_000;
@@ -45,7 +45,7 @@ function scenario(): StatementInput {
     wallet: ME,
     from: T0 + 10 * DAY,
     to: T0 + 40 * DAY,
-    assets: [{ token: TOKEN, name: "Harbourview Residences", symbol: "HBVR", assetClass: 0 }],
+    assets: [{ token: TOKEN, name: "Gulshan Lakeview Office Tower", symbol: "GLOT", assetClass: 0 }],
     transfers: [
       transfer(ZERO, ME, 1_000, 1, "0xsub1"), // subscription before the period
       transfer(ZERO, ME, 500, 12, "0xsub2"), // subscription in the period
@@ -55,12 +55,12 @@ function scenario(): StatementInput {
     ],
     distributions: [
       distribution(9_000, 9_000, 5, "0xd0"), // before the period: not in this statement
-      distribution(10_000, 10_000, 15, "0xd1"), // holds 1,500 of 10,000 → $1,500
-      distribution(9_000, 9_000, 25, "0xd2"), // holds 1,200 of 9,000 → $1,200
+      distribution(10_000, 10_000, 15, "0xd1"), // holds 1,500 of 10,000 → 1,500
+      distribution(9_000, 9_000, 25, "0xd2"), // holds 1,200 of 9,000 → 1,200
     ],
     claims: [
-      { token: TOKEN, amount: usd(1_500), timestamp: T0 + 16 * DAY, txHash: "0xc1" },
-      { token: TOKEN, amount: usd(99), timestamp: T0 + 2 * DAY, txHash: "0xc0" }, // before the period
+      { token: TOKEN, amount: usd(1_500), tax: usd(225), timestamp: T0 + 16 * DAY, txHash: "0xc1" }, // 15% withheld
+      { token: TOKEN, amount: usd(99), tax: 0n, timestamp: T0 + 2 * DAY, txHash: "0xc0" }, // before the period
     ],
     valuations: [
       { token: TOKEN, navPerShare: usd(10), timestamp: T0, blockNumber: 0n },
@@ -97,6 +97,16 @@ describe("investor statement", () => {
     expect(s.positions[0]!.incomeEarned).toBe(usd(1_500) + usd(1_200));
     expect(s.positions[0]!.incomeReceived).toBe(usd(1_500));
     expect(s.lines.filter((l) => l.type === "INCOME_EARNED").map((l) => l.income)).toEqual([usd(1_500), usd(1_200)]);
+  });
+
+  it("shows income received gross, with tax withheld and the net cash", () => {
+    const s = buildStatement(scenario());
+    const received = s.lines.find((l) => l.type === "INCOME_RECEIVED")!;
+    expect(received.cash).toBe(usd(1_275));
+    expect(received.tax).toBe(usd(225));
+    expect(s.positions[0]!.taxWithheld).toBe(usd(225));
+    expect(s.totals.incomeReceived).toBe(usd(1_500));
+    expect(s.totals.taxWithheld).toBe(usd(225));
   });
 
   it("links share movements to the cash settled by the issuance desk", () => {

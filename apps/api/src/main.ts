@@ -34,7 +34,8 @@ async function bootstrap() {
           "Wallet sign-in, investor onboarding and KYC review, investor register, account statements, " +
             "CSV reports, audit trail and market read models. Sign in with GET /auth/nonce and " +
             "POST /auth/verify, then send the token as a bearer header. Amounts are integer strings in token " +
-            "units (USDC 6 decimals, shares 18) unless a report says otherwise.",
+            "units (taka with 6 decimals, shares 18) unless a report says otherwise. Days and months are in " +
+            "Dhaka time (UTC+06:00).",
         )
         .setVersion(VERSION)
         .addBearerAuth()

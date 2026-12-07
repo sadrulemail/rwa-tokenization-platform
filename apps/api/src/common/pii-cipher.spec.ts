@@ -6,7 +6,7 @@ describe("PiiCipher", () => {
   const cipher = new PiiCipher(randomBytes(32));
 
   it("round-trips UTF-8 values", () => {
-    for (const value of ["Amelia Hart", "rahim@example.com", "Flat 4, 12 Gulshan Avenue, Dhaka 1212", "Zoë Ünal"]) {
+    for (const value of ["Farhana Rahman", "ফারহানা রহমান", "rahim@example.com", "Flat 4, 12 Gulshan Avenue, Dhaka 1212", "Zoë Ünal"]) {
       expect(cipher.decrypt(cipher.encrypt(value))).toBe(value);
     }
   });

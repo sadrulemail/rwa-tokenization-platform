@@ -26,6 +26,11 @@ import {TransferCode} from "./libraries/TransferCode.sol";
 ///      Income uses a pull model: each deposit raises `incomePerShare`, and every balance change
 ///      first books what the account earned at its old balance. Gas per deposit is constant,
 ///      whatever the number of holders, and shares bought after a deposit earn nothing from it.
+///
+///      Tax is withheld at source when income is paid out: `claimIncome` sends the withholding to
+///      `taxCollector` at the rate for the holder's tax category in the identity registry, and the
+///      rest to the holder. Rates are per asset because the income type (dividend, profit, rent)
+///      decides the rate.
 contract AssetToken is
     ERC20Upgradeable,
     AccessControlUpgradeable,
@@ -45,6 +50,10 @@ contract AssetToken is
     bytes32 public constant DISTRIBUTOR_ROLE = keccak256("DISTRIBUTOR_ROLE");
 
     uint256 private constant PRECISION = 1e36;
+    /// @notice Number of withholding-tax categories (see IIdentityRegistry.setTaxCategory).
+    uint8 public constant TAX_CATEGORIES = 8;
+    /// @notice Highest withholding rate the contract accepts, in basis points (50%).
+    uint16 public constant MAX_WITHHOLDING_BPS = 5_000;
 
     struct InitParams {
         string name;
@@ -63,6 +72,8 @@ contract AssetToken is
         address issuer;
         address valuator;
         address distributor;
+        address taxCollector;
+        uint16[8] withholdingBps;
     }
 
     // Asset links
@@ -92,6 +103,11 @@ contract AssetToken is
     mapping(address account => uint256) private _incomePerSharePaid;
     mapping(address account => uint256) private _incomeOwed;
 
+    // Withholding tax on income paid out
+    address public taxCollector;
+    uint256 public totalTaxWithheld;
+    uint16[8] private _withholdingBps;
+
     bool private _privileged;
 
     event ValuationUpdated(
@@ -100,7 +116,10 @@ contract AssetToken is
     event IncomeDeposited(
         uint256 indexed distributionId, uint256 amount, uint256 totalSupply, bytes32 statementHash
     );
-    event IncomeClaimed(address indexed account, uint256 amount);
+    /// @param amount Gross income paid out; the holder received `amount - tax`.
+    event IncomeClaimed(address indexed account, uint256 amount, uint256 tax);
+    event WithholdingRatesUpdated(uint16[8] rates);
+    event TaxCollectorUpdated(address indexed collector);
     event AddressFrozen(address indexed account, bool frozen, address indexed agent);
     event SharesLocked(address indexed holder, uint256 amount, uint256 totalLocked);
     event SharesUnlocked(address indexed holder, uint256 amount, uint256 totalLocked);
@@ -124,6 +143,8 @@ contract AssetToken is
     error InsufficientLocked(address holder, uint256 locked, uint256 requested);
     error SameWallet();
     error MaxSupplyBelowSupply();
+    error WithholdingTooHigh(uint8 category, uint16 bps);
+    error TaxCollectorNotSet();
 
     constructor() {
         _disableInitializers();
@@ -155,6 +176,8 @@ contract AssetToken is
         _grantIfSet(DISTRIBUTOR_ROLE, p.distributor);
 
         _setValuation(p.navPerShare, p.assetValue, p.valuationReportHash);
+        if (p.taxCollector != address(0)) _setTaxCollector(p.taxCollector);
+        _setWithholding(p.withholdingBps);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -288,19 +311,76 @@ contract AssetToken is
         emit IncomeDeposited(distributionId, amount, supply, statementHash);
     }
 
-    function claimIncome() external nonReentrant whenNotPaused returns (uint256 amount) {
+    /// @notice Pays out the caller's income, less tax withheld at source.
+    /// @return amount Gross income paid out.
+    /// @return tax Part of `amount` sent to the tax collector.
+    function claimIncome() external nonReentrant whenNotPaused returns (uint256 amount, uint256 tax) {
         if (isFrozen[msg.sender]) revert AccountFrozen(msg.sender);
         _accrue(msg.sender);
         amount = _incomeOwed[msg.sender];
         if (amount == 0) revert NothingToClaim();
+        tax = _withholdingOn(msg.sender, amount);
         _incomeOwed[msg.sender] = 0;
         totalIncomeClaimed += amount;
-        settlementToken.safeTransfer(msg.sender, amount);
-        emit IncomeClaimed(msg.sender, amount);
+        totalTaxWithheld += tax;
+        if (tax != 0) settlementToken.safeTransfer(taxCollector, tax);
+        settlementToken.safeTransfer(msg.sender, amount - tax);
+        emit IncomeClaimed(msg.sender, amount, tax);
     }
 
+    /// @notice Gross income the account can claim now.
     function claimableIncome(address account) external view returns (uint256) {
         return _incomeOwed[account] + _pendingIncome(account);
+    }
+
+    /// @notice What a claim would pay now: gross, tax withheld at source and net to the holder.
+    function previewClaim(address account) external view returns (uint256 gross, uint256 tax, uint256 net) {
+        gross = _incomeOwed[account] + _pendingIncome(account);
+        tax = _withholdingOn(account, gross);
+        net = gross - tax;
+    }
+
+    /// @notice Withholding rate in basis points that applies to the account's income now.
+    function withholdingRateOf(address account) public view returns (uint16) {
+        uint8 category = identityRegistry.taxCategoryOf(account);
+        return category < TAX_CATEGORIES ? _withholdingBps[category] : _withholdingBps[0];
+    }
+
+    /// @notice Withholding rates in basis points, indexed by tax category.
+    function withholdingRates() external view returns (uint16[8] memory) {
+        return _withholdingBps;
+    }
+
+    /// @notice Sets the withholding rate for every tax category, in basis points.
+    function setWithholdingRates(uint16[8] calldata rates) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setWithholding(rates);
+    }
+
+    /// @notice Wallet that receives tax withheld, for deposit with the tax authority.
+    function setTaxCollector(address collector) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        _setTaxCollector(collector);
+    }
+
+    function _withholdingOn(address account, uint256 gross) private view returns (uint256) {
+        if (gross == 0) return 0;
+        return (gross * withholdingRateOf(account)) / 10_000;
+    }
+
+    function _setWithholding(uint16[8] memory rates) private {
+        bool any = false;
+        for (uint8 i = 0; i < TAX_CATEGORIES; ++i) {
+            if (rates[i] > MAX_WITHHOLDING_BPS) revert WithholdingTooHigh(i, rates[i]);
+            any = any || rates[i] != 0;
+        }
+        if (any && taxCollector == address(0)) revert TaxCollectorNotSet();
+        _withholdingBps = rates;
+        emit WithholdingRatesUpdated(rates);
+    }
+
+    function _setTaxCollector(address collector) private {
+        if (collector == address(0)) revert ZeroAddress();
+        taxCollector = collector;
+        emit TaxCollectorUpdated(collector);
     }
 
     function _pendingIncome(address account) private view returns (uint256) {

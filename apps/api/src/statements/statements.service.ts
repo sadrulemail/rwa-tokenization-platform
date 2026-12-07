@@ -4,6 +4,7 @@ import { SETTLEMENT_DECIMALS, SHARE_DECIMALS } from "@rwa/contracts";
 import { isoTime, toCsv, units } from "../common/csv";
 import { MarketService } from "../market/market.service";
 import { buildStatement, type Statement } from "./statement";
+import { buildTaxCertificate, type TaxCertificate } from "./tax-certificate";
 
 const LINE_LABEL: Record<string, string> = {
   SUBSCRIPTION: "Subscription",
@@ -61,7 +62,13 @@ export class StatementsService {
         logIndex: d.logIndex,
         txHash: d.txHash,
       })),
-      claims: claims.map((c) => ({ token: c.token, amount: BigInt(c.amount), timestamp: Number(c.timestamp), txHash: c.txHash })),
+      claims: claims.map((c) => ({
+        token: c.token,
+        amount: BigInt(c.amount),
+        tax: BigInt(c.tax),
+        timestamp: Number(c.timestamp),
+        txHash: c.txHash,
+      })),
       valuations: valuations.map((v) => ({
         token: v.token,
         navPerShare: BigInt(v.navPerShare),
@@ -76,10 +83,40 @@ export class StatementsService {
     });
   }
 
-  /** Transactions in the period, one row each. Stablecoin amounts in USDC, shares in units. */
+  /** Income claimed in one fiscal year, with the tax withheld, for the tax deduction certificate. */
+  async taxCertificate(wallet: string, fiscalYear: string, from: number, to: number): Promise<TaxCertificate> {
+    const claims = await this.market.walletClaims(wallet);
+    const tokens = [...new Set(claims.map((c) => c.token))];
+    const assets = tokens.length ? await this.market.assetsByToken(tokens) : [];
+    return buildTaxCertificate({
+      fiscalYear,
+      from,
+      to,
+      assets,
+      claims: claims.map((c) => ({
+        token: c.token,
+        amount: BigInt(c.amount),
+        tax: BigInt(c.tax),
+        timestamp: Number(c.timestamp),
+        txHash: c.txHash,
+      })),
+    });
+  }
+
+  /** Transactions in the period, one row each. Amounts in taka, shares in units. */
   transactionsCsv(s: Statement): string {
     return toCsv(
-      ["Date (UTC)", "Asset", "Type", "Shares", "Cash (USDC)", "Income earned (USDC)", "Counterparty", "Transaction"],
+      [
+        "Date (Dhaka)",
+        "Asset",
+        "Type",
+        "Shares",
+        "Cash (BDT)",
+        "Income earned (BDT)",
+        "Tax withheld (BDT)",
+        "Counterparty",
+        "Transaction",
+      ],
       s.lines.map((l) => [
         isoTime(l.timestamp),
         l.symbol,
@@ -87,6 +124,7 @@ export class StatementsService {
         l.shares === 0n ? "" : units(l.shares, SHARE_DECIMALS),
         l.cash === 0n ? "" : units(l.cash, SETTLEMENT_DECIMALS),
         l.income === 0n ? "" : units(l.income, SETTLEMENT_DECIMALS),
+        l.tax === 0n ? "" : units(l.tax, SETTLEMENT_DECIMALS),
         l.counterparty,
         l.txHash,
       ]),
@@ -112,7 +150,8 @@ export class StatementsService {
         "Cash invested",
         "Cash returned",
         "Income earned",
-        "Income received",
+        "Income received (gross)",
+        "Tax withheld",
       ],
       s.positions.map((p) => [
         p.name,
@@ -131,6 +170,7 @@ export class StatementsService {
         units(p.cashReturned, SETTLEMENT_DECIMALS),
         units(p.incomeEarned, SETTLEMENT_DECIMALS),
         units(p.incomeReceived, SETTLEMENT_DECIMALS),
+        units(p.taxWithheld, SETTLEMENT_DECIMALS),
       ]),
     );
   }

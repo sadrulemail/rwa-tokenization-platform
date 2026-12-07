@@ -2,6 +2,7 @@ import { type Address, keccak256, toHex, zeroHash } from "viem";
 
 import { deployments } from "./generated/deployments";
 
+export * from "./bangladesh";
 export * from "./generated/abis";
 export { deployments };
 
@@ -24,7 +25,7 @@ export function getDeployment(chainId: number): Deployment {
   return deployment as Deployment;
 }
 
-/** Settlement token (USDC style) has 6 decimals; asset shares have 18. */
+/** The settlement token (one token = one taka) has 6 decimals; asset shares have 18. */
 export const SETTLEMENT_DECIMALS = 6;
 export const SHARE_DECIMALS = 18;
 
@@ -79,6 +80,7 @@ export const COUNTRIES: Country[] = [
   { alpha2: "AU", numeric: 36, name: "Australia" },
   { alpha2: "BD", numeric: 50, name: "Bangladesh" },
   { alpha2: "BE", numeric: 56, name: "Belgium" },
+  { alpha2: "BH", numeric: 48, name: "Bahrain" },
   { alpha2: "BR", numeric: 76, name: "Brazil" },
   { alpha2: "CA", numeric: 124, name: "Canada" },
   { alpha2: "CH", numeric: 756, name: "Switzerland" },
@@ -98,11 +100,13 @@ export const COUNTRIES: Country[] = [
   { alpha2: "JP", numeric: 392, name: "Japan" },
   { alpha2: "KP", numeric: 408, name: "North Korea" },
   { alpha2: "KR", numeric: 410, name: "South Korea" },
+  { alpha2: "KW", numeric: 414, name: "Kuwait" },
   { alpha2: "LU", numeric: 442, name: "Luxembourg" },
   { alpha2: "MY", numeric: 458, name: "Malaysia" },
   { alpha2: "NL", numeric: 528, name: "Netherlands" },
   { alpha2: "NO", numeric: 578, name: "Norway" },
   { alpha2: "NZ", numeric: 554, name: "New Zealand" },
+  { alpha2: "OM", numeric: 512, name: "Oman" },
   { alpha2: "PK", numeric: 586, name: "Pakistan" },
   { alpha2: "QA", numeric: 634, name: "Qatar" },
   { alpha2: "SA", numeric: 682, name: "Saudi Arabia" },
@@ -138,10 +142,10 @@ export const LOCAL_ACCOUNTS: { index: number; label: string; role: AppRole | "RE
   { index: 3, label: "Valuer", role: "VALUATOR" },
   { index: 4, label: "Treasury", role: "TREASURY" },
   { index: 5, label: "KYC service", role: "REGISTRAR" },
-  { index: 6, label: "Amelia Hart", role: "INVESTOR" },
-  { index: 7, label: "Daniel Brooks", role: "INVESTOR" },
-  { index: 8, label: "Tan Mei Lin", role: "INVESTOR" },
-  { index: 9, label: "Lukas Weber", role: "INVESTOR" },
-  { index: 10, label: "Sofia Marino", role: "INVESTOR" },
+  { index: 6, label: "Farhana Rahman", role: "INVESTOR" },
+  { index: 7, label: "Tanvir Hossain", role: "INVESTOR" },
+  { index: 8, label: "Lalbagh Staff Provident Fund", role: "INVESTOR" },
+  { index: 9, label: "Nusrat Jahan", role: "INVESTOR" },
+  { index: 10, label: "Sadia Islam", role: "INVESTOR" },
   { index: 11, label: "Rahim Chowdhury", role: "INVESTOR" },
 ];

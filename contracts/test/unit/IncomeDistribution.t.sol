@@ -12,17 +12,18 @@ contract IncomeDistributionTest is BaseTest {
         assertEq(token.claimableIncome(alice), 7500e6);
         assertEq(token.claimableIncome(bob), 2500e6);
         assertEq(token.distributionCount(), 1);
-        assertEq(usdc.balanceOf(address(token)), 10_000e6);
+        assertEq(cash.balanceOf(address(token)), 10_000e6);
     }
 
     function test_ClaimPaysStablecoin() public {
         _allocate(alice, 100e18);
         _deposit(1000e6);
-        uint256 before = usdc.balanceOf(alice);
+        uint256 before = cash.balanceOf(alice);
         vm.prank(alice);
-        uint256 paid = token.claimIncome();
+        (uint256 paid, uint256 tax) = token.claimIncome();
         assertEq(paid, 1000e6);
-        assertEq(usdc.balanceOf(alice) - before, 1000e6);
+        assertEq(tax, 0); // no withholding rates set on this asset
+        assertEq(cash.balanceOf(alice) - before, 1000e6);
         assertEq(token.claimableIncome(alice), 0);
         assertEq(token.totalIncomeClaimed(), 1000e6);
 
@@ -118,6 +119,6 @@ contract IncomeDistributionTest is BaseTest {
             }
         }
         assertEq(token.totalIncomeClaimed(), owed);
-        assertEq(usdc.balanceOf(address(token)), i1 + i2 - owed);
+        assertEq(cash.balanceOf(address(token)), i1 + i2 - owed);
     }
 }

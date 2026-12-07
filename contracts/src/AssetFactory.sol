@@ -50,6 +50,11 @@ contract AssetFactory is AccessControl {
     Operators private _operators;
     address[] private _assets;
 
+    /// @notice Tax collector and withholding rates (basis points per tax category) for new assets.
+    ///         Each asset's admin can change its own rates later, for example by income type.
+    address public defaultTaxCollector;
+    uint16[8] private _defaultWithholdingBps;
+
     event AssetCreated(
         uint256 indexed assetId,
         address indexed token,
@@ -59,8 +64,11 @@ contract AssetFactory is AccessControl {
         string symbol
     );
     event OperatorsUpdated(Operators operators);
+    event TaxDefaultsUpdated(address indexed taxCollector, uint16[8] withholdingBps);
 
     error ZeroAddress();
+    error WithholdingTooHigh(uint8 category, uint16 bps);
+    error TaxCollectorNotSet();
 
     constructor(
         address admin,
@@ -125,6 +133,26 @@ contract AssetFactory is AccessControl {
         return _operators;
     }
 
+    /// @notice Sets the tax collector and withholding rates that new assets start with.
+    function setTaxDefaults(address taxCollector, uint16[8] calldata withholdingBps)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        bool any = false;
+        for (uint8 i = 0; i < 8; ++i) {
+            if (withholdingBps[i] > 5_000) revert WithholdingTooHigh(i, withholdingBps[i]);
+            any = any || withholdingBps[i] != 0;
+        }
+        if (any && taxCollector == address(0)) revert TaxCollectorNotSet();
+        defaultTaxCollector = taxCollector;
+        _defaultWithholdingBps = withholdingBps;
+        emit TaxDefaultsUpdated(taxCollector, withholdingBps);
+    }
+
+    function defaultWithholdingRates() external view returns (uint16[8] memory) {
+        return _defaultWithholdingBps;
+    }
+
     function assetCount() external view returns (uint256) {
         return _assets.length;
     }
@@ -158,7 +186,9 @@ contract AssetFactory is AccessControl {
             agent: ops.agent,
             issuer: ops.issuer,
             valuator: ops.valuator,
-            distributor: ops.distributor
+            distributor: ops.distributor,
+            taxCollector: defaultTaxCollector,
+            withholdingBps: _defaultWithholdingBps
         });
     }
 

@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { WagmiProvider } from "wagmi";
 
+import { I18nProvider } from "@/lib/i18n";
 import { SessionProvider } from "@/lib/session";
 import { wagmiConfig } from "@/lib/wagmi";
 import { Toaster } from "./toaster";
@@ -22,7 +23,9 @@ export function Providers({ children }: { children: ReactNode }) {
             theme={lightTheme({ accentColor: "#0d9488", borderRadius: "medium" })}
             appInfo={{ appName: "RWA Tokenization Platform" }}
           >
-            <Toaster>{children}</Toaster>
+            <I18nProvider>
+              <Toaster>{children}</Toaster>
+            </I18nProvider>
           </RainbowKitProvider>
         </SessionProvider>
       </QueryClientProvider>

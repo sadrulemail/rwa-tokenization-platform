@@ -1,38 +1,33 @@
 "use client";
 
 import { ConnectButton } from "@rainbow-me/rainbowkit";
-import { Landmark } from "lucide-react";
+import { Landmark, Languages } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 import { BRAND_NAME, BRAND_TAGLINE, IS_LOCAL_CHAIN } from "@/lib/env";
+import { useI18n } from "@/lib/i18n";
+import type { MessageKey } from "@/lib/messages";
 import { useSession } from "@/lib/session";
 import { Badge, cx } from "./ui";
-
-const ROLE_LABEL: Record<string, string> = {
-  ADMIN: "Platform admin",
-  COMPLIANCE_OFFICER: "Compliance officer",
-  ASSET_MANAGER: "Asset manager",
-  VALUATOR: "Valuer",
-  TREASURY: "Treasury",
-  INVESTOR: "Investor",
-};
 
 export function Header() {
   const pathname = usePathname();
   const { role, isStaff, status } = useSession();
+  const { lang, setLang, t } = useI18n();
   const investor = status === "authenticated" && !isStaff;
-  const links = [
-    { href: "/", label: "Marketplace" },
+  const links: { href: string; label: MessageKey }[] = [
+    { href: "/", label: "nav.marketplace" },
     ...(investor
       ? [
-          { href: "/portfolio", label: "Portfolio" },
-          { href: "/statements", label: "Statements" },
-          { href: "/onboarding", label: "Verification" },
+          { href: "/portfolio", label: "nav.portfolio" as const },
+          { href: "/statements", label: "nav.statements" as const },
+          { href: "/tax-certificate", label: "nav.tax" as const },
+          { href: "/onboarding", label: "nav.verification" as const },
         ]
       : []),
-    ...(isStaff ? [{ href: "/admin", label: "Operations" }] : []),
-    { href: "/activity", label: "Activity" },
+    ...(isStaff ? [{ href: "/admin", label: "nav.operations" as const }] : []),
+    { href: "/activity", label: "nav.activity" },
   ];
   const active = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
@@ -58,18 +53,29 @@ export function Header() {
                 active(l.href) ? "bg-white/10 text-white" : "text-slate-300 hover:text-white",
               )}
             >
-              {l.label}
+              {t(l.label)}
             </Link>
           ))}
         </nav>
         <div className="flex shrink-0 items-center gap-3">
           {IS_LOCAL_CHAIN && (
             <span className="hidden lg:block">
-              <Badge tone="amber">Local chain</Badge>
+              <Badge tone="amber">{t("header.localChain")}</Badge>
             </span>
           )}
-          {role && <span className="hidden text-xs text-slate-300 md:block">{ROLE_LABEL[role]}</span>}
-          <ConnectButton accountStatus="address" chainStatus="none" showBalance={false} />
+          <button
+            type="button"
+            onClick={() => setLang(lang === "en" ? "bn" : "en")}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/15 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/10"
+            aria-label={t("lang.switchLabel")}
+            title={t("lang.switchLabel")}
+            lang={lang === "en" ? "bn" : "en"}
+          >
+            <Languages className="h-3.5 w-3.5" aria-hidden />
+            {t("lang.switch")}
+          </button>
+          {role && <span className="hidden text-xs text-slate-300 md:block">{t(`role.${role}` as MessageKey)}</span>}
+          <ConnectButton label={t("wallet.connect")} accountStatus="address" chainStatus="none" showBalance={false} />
         </div>
       </div>
     </header>

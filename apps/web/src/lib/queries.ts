@@ -18,6 +18,7 @@ import {
   type ShareTransfer,
   type Statement,
   type Summary,
+  type TaxCertificate,
   type Valuation,
 } from "./api";
 import { useSession } from "./session";
@@ -95,7 +96,24 @@ export const useKycApplication = (id?: string) =>
 export const useOwnKyc = () => usePrivate<KycApplication | null>(["kyc-own"], "/kyc/me");
 export const useAuditVerification = () => usePrivate<AuditVerification>(["audit-verify"], "/audit/verify");
 export const useAuditActions = () => usePrivate<string[]>(["audit-actions"], "/audit/actions");
-export const useRegister = () => usePrivate<RegisterEntry[]>(["register"], "/compliance/investors");
+export const useRegister = (enabled = true) =>
+  usePrivate<RegisterEntry[]>(["register"], "/compliance/investors", enabled);
+
+/**
+ * Certificate of tax deducted at source for an income year. Not polled: past years do not change,
+ * and each staff view of another investor's certificate is written to the audit trail.
+ */
+export function useTaxCertificate(params: { fy: string; wallet?: string }) {
+  const { token } = useSession();
+  const search = new URLSearchParams({ fy: params.fy });
+  if (params.wallet) search.set("wallet", params.wallet);
+  return useQuery({
+    queryKey: ["private", "tax-certificate", params, token],
+    queryFn: () => apiFetch<TaxCertificate>(`/statements/tax-certificate?${search}`, { token }),
+    enabled: !!token && !!params.fy,
+    staleTime: 60_000,
+  });
+}
 
 export type AuditFilters = { action?: string; from?: string; to?: string };
 

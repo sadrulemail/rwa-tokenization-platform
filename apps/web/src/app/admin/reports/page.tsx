@@ -1,7 +1,7 @@
 "use client";
 
 import { type AppRole, REQUEST_STATUSES } from "@rwa/contracts";
-import { BookUser, FileClock, FileSpreadsheet, HandCoins, Inbox, ScrollText, type LucideIcon } from "lucide-react";
+import { BookUser, FileClock, FileSpreadsheet, HandCoins, Inbox, Receipt, ScrollText, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
@@ -13,13 +13,15 @@ import { useSession } from "@/lib/session";
 
 const COMPLIANCE: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER"];
 const STATEMENT_STAFF: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER", "TREASURY"];
+/** Roles that can export the withholding register (the API allows the same ones). */
+const TAX_STAFF: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER", "TREASURY"];
 
 export default function ReportsPage() {
   const { role } = useSession();
   const assets = useAssets();
   const actions = useAuditActions();
   const [token, setToken] = useState("");
-  const [period, setPeriod] = useState<Period>(() => presetPeriod("ytd"));
+  const [period, setPeriod] = useState<Period>(() => presetPeriod("fy"));
   const [status, setStatus] = useState("");
   const [action, setAction] = useState("");
   const compliance = !!role && COMPLIANCE.includes(role);
@@ -40,7 +42,7 @@ export default function ReportsPage() {
     <>
       <PageHeader
         title="Reports"
-        description="CSV exports for fund administration, compliance and auditors. Amounts are decimal USDC and share units; times are UTC. Every export is recorded in the audit trail with its filters."
+        description="CSV exports for fund administration, compliance and auditors. Amounts are decimal taka (BDT) and share units; times are Dhaka time (UTC+06:00). Every export is recorded in the audit trail with its filters."
       />
 
       <Card className="mb-6 p-5">
@@ -85,6 +87,15 @@ export default function ReportsPage() {
           scope={`${symbol ?? "All assets"}, ${periodText}`}
           action={<DownloadButton path={`/reports/distributions${query()}`} fileName="distributions.csv" />}
         />
+        {role && TAX_STAFF.includes(role) && (
+          <Report
+            icon={Receipt}
+            title="Withholding tax register"
+            body="Every income payment with gross income, tax deducted at source, rate, net paid and the investor's tax category at the time: the basis for paying the tax to the government and for the withholding return. Compliance staff also get names and e-TINs."
+            scope={`${symbol ?? "All assets"}, ${periodText}`}
+            action={<DownloadButton path={`/reports/withholding${query()}`} fileName="withholding-register.csv" />}
+          />
+        )}
         <Report
           icon={Inbox}
           title="Issuance desk requests"
@@ -139,11 +150,17 @@ export default function ReportsPage() {
       {role && STATEMENT_STAFF.includes(role) && (
         <div className="mt-6">
           <Notice title="Investor statements">
-            Statements for a single investor are on the{" "}
+            Statements and tax certificates for a single investor are on the{" "}
             <Link href={compliance ? "/admin/investors" : "/statements"} className="font-semibold underline">
               {compliance ? "investor register" : "statements page"}
             </Link>
-            : open an investor and choose Statement.
+            {compliance ? ": choose Statement or Tax certificate next to the investor." : "; tax certificates are on the "}
+            {!compliance && (
+              <Link href="/tax-certificate" className="font-semibold underline">
+                tax certificate page
+              </Link>
+            )}
+            {!compliance && "."}
           </Notice>
         </div>
       )}

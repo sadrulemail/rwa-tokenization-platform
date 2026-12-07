@@ -20,7 +20,7 @@ contract GuardsTest is BaseTest {
         new AssetRegistry(address(0));
 
         vm.expectRevert(IssuanceDesk.ZeroAddress.selector);
-        new IssuanceDesk(admin, address(usdc), address(registry), address(0));
+        new IssuanceDesk(admin, address(cash), address(registry), address(0));
 
         AssetFactory.Operators memory ops = factory.operators();
         vm.expectRevert(AssetFactory.ZeroAddress.selector);
@@ -100,7 +100,7 @@ contract GuardsTest is BaseTest {
             shareToken: address(token),
             documentHash: bytes32(0),
             name: "dup",
-            jurisdiction: "GB",
+            jurisdiction: "BD",
             metadataURI: ""
         });
         vm.startPrank(admin);

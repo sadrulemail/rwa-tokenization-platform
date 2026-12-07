@@ -4,6 +4,8 @@
  * Balances are replayed from the share register (every Transfer event), so the statement is correct
  * for any past date. Income is shown two ways: earned (each distribution in the period, at the
  * balance held when it was paid, the same rounding as AssetToken) and received (claims paid out).
+ * Income received is gross; tax withheld at source on each claim is shown beside it, and the cash
+ * line carries the net amount the investor got.
  */
 
 const SHARE_UNIT = 10n ** 18n;
@@ -32,7 +34,8 @@ export type StatementDistribution = ChainOrder & {
   txHash: string;
 };
 
-export type StatementClaim = { token: string; amount: bigint; timestamp: number; txHash: string };
+/** A claim: `amount` is the gross income paid out, `tax` the part withheld at source. */
+export type StatementClaim = { token: string; amount: bigint; tax: bigint; timestamp: number; txHash: string };
 
 export type StatementValuation = { token: string; navPerShare: bigint; timestamp: number; blockNumber: bigint };
 
@@ -67,8 +70,9 @@ export type StatementLine = {
   symbol: string;
   type: LineType;
   shares: bigint; // signed: positive in, negative out
-  cash: bigint; // signed stablecoin to the investor: negative paid, positive received
+  cash: bigint; // signed settlement cash to the investor: negative paid, positive received
   income: bigint; // income earned from a distribution (accrued, not yet a cash movement)
+  tax: bigint; // tax withheld at source from income received
   counterparty: string | null;
   txHash: string;
 };
@@ -89,7 +93,8 @@ export type StatementPosition = {
   openingValue: bigint;
   closingValue: bigint;
   incomeEarned: bigint;
-  incomeReceived: bigint;
+  incomeReceived: bigint; // gross
+  taxWithheld: bigint;
   cashInvested: bigint;
   cashReturned: bigint;
 };
@@ -104,6 +109,7 @@ export type Statement = {
     closingValue: bigint;
     incomeEarned: bigint;
     incomeReceived: bigint;
+    taxWithheld: bigint;
     cashInvested: bigint;
     cashReturned: bigint;
   };
@@ -160,6 +166,7 @@ export function buildStatement(input: StatementInput): Statement {
       closingValue: 0n,
       incomeEarned: 0n,
       incomeReceived: 0n,
+      taxWithheld: 0n,
       cashInvested: 0n,
       cashReturned: 0n,
     };
@@ -201,6 +208,7 @@ export function buildStatement(input: StatementInput): Statement {
         shares: delta(t),
         cash,
         income: 0n,
+        tax: 0n,
         counterparty: minted || burned ? null : incoming ? t.from : t.to,
         txHash: t.txHash,
       });
@@ -221,6 +229,7 @@ export function buildStatement(input: StatementInput): Statement {
         shares: 0n,
         cash: 0n,
         income: earned,
+        tax: 0n,
         counterparty: null,
         txHash: d.txHash,
       });
@@ -229,14 +238,16 @@ export function buildStatement(input: StatementInput): Statement {
     for (const c of input.claims) {
       if (c.token !== asset.token || !inPeriod(c.timestamp)) continue;
       p.incomeReceived += c.amount;
+      p.taxWithheld += c.tax;
       lines.push({
         timestamp: c.timestamp,
         token: asset.token,
         symbol: asset.symbol,
         type: "INCOME_RECEIVED",
         shares: 0n,
-        cash: c.amount,
+        cash: c.amount - c.tax,
         income: 0n,
+        tax: c.tax,
         counterparty: null,
         txHash: c.txHash,
       });
@@ -261,6 +272,7 @@ export function buildStatement(input: StatementInput): Statement {
       closingValue: sum((p) => p.closingValue),
       incomeEarned: sum((p) => p.incomeEarned),
       incomeReceived: sum((p) => p.incomeReceived),
+      taxWithheld: sum((p) => p.taxWithheld),
       cashInvested: sum((p) => p.cashInvested),
       cashReturned: sum((p) => p.cashReturned),
     },

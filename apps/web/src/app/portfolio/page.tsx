@@ -1,15 +1,17 @@
 "use client";
 
-import { assetTokenAbi, getDeployment, INVESTOR_TIERS, issuanceDeskAbi, REQUEST_KINDS, REQUEST_STATUSES, countryByNumeric } from "@rwa/contracts";
+import { assetTokenAbi, countryByNumeric, getDeployment, issuanceDeskAbi, TAX_CATEGORIES } from "@rwa/contracts";
 import Link from "next/link";
 import type { Abi } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
 
+import { useAssetName } from "@/components/asset-card";
 import { AllocationChart, SLICE_COLOURS } from "@/components/charts";
 import { RequireRole } from "@/components/guard";
 import { Badge, Button, Card, CardHeader, Empty, Notice, PageHeader, Skeleton, Stat, Table, Td, TxLink } from "@/components/ui";
 import { CHAIN_ID } from "@/lib/env";
-import { formatDate, formatShares, formatUsd, toNumber, USDC } from "@/lib/format";
+import { countryName, digits, formatDate, formatNumber, formatShares, formatTaka, TAKA, toNumber } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 import { usePortfolio, useRequests } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { useTx } from "@/lib/tx";
@@ -27,6 +29,8 @@ export default function PortfolioPage() {
 }
 
 function Portfolio() {
+  const { t, tx: text, lang } = useI18n();
+  const assetName = useAssetName();
   const { address } = useAccount();
   const { me } = useSession();
   const now = useNow();
@@ -50,22 +54,25 @@ function Portfolio() {
   const totalOwed = owed.reduce((s, v) => s + v, 0n);
   const totalValue = holdings.reduce((s, h) => s + BigInt(h.value), 0n);
   const totalClaimed = holdings.reduce((s, h) => s + BigInt(h.incomeClaimed), 0n);
+  const totalTax = holdings.reduce((s, h) => s + BigInt(h.taxWithheld ?? 0), 0n);
   const identity = portfolio.data?.identity;
+  const category = identity ? TAX_CATEGORIES[identity.taxCategory] : undefined;
+  const country = identity ? countryByNumeric(identity.country) : undefined;
 
   const claimAll = async () => {
     for (const [i, h] of holdings.entries()) {
       if ((owed[i] ?? 0n) === 0n) continue;
       await tx.run(
-        `Claimed ${h.symbol} income`,
+        t("pf.txClaim", { symbol: h.symbol }),
         { address: h.token, abi: assetTokenAbi as Abi, functionName: "claimIncome" },
-        { action: "INCOME_CLAIMED", entityType: "ASSET", entityId: h.symbol, summary: `Claimed ${formatUsd(owed[i])} from ${h.symbol}` },
+        { action: "INCOME_CLAIMED", entityType: "ASSET", entityId: h.symbol, summary: `Claimed ${formatTaka(owed[i])} (gross) from ${h.symbol}` },
       );
     }
   };
 
   const cancel = (id: string) =>
     tx.run(
-      `Request #${id} cancelled`,
+      t("pf.txCancel", { id: digits(id) }),
       { address: deployment.issuanceDesk, abi: issuanceDeskAbi as Abi, functionName: "cancelRequest", args: [BigInt(id)] },
       { action: "REQUEST_CANCELLED", entityType: "DESK_REQUEST", entityId: id, summary: `Cancelled request #${id}` },
     );
@@ -73,59 +80,83 @@ function Portfolio() {
   return (
     <>
       <PageHeader
-        title="Portfolio"
-        description="Positions are valued at each asset's latest published NAV."
+        title={t("pf.title")}
+        description={t("pf.body")}
         action={
-          <Link href="/statements" className="text-sm font-medium text-teal-700 hover:underline">
-            Account statements
-          </Link>
+          <div className="flex gap-4">
+            <Link href="/statements" className="text-sm font-medium text-teal-700 hover:underline">
+              {t("pf.statements")}
+            </Link>
+            <Link href="/tax-certificate" className="text-sm font-medium text-teal-700 hover:underline">
+              {t("pf.taxCertificate")}
+            </Link>
+          </div>
         }
       />
       {me?.kyc?.status === "EXPIRED" ? (
         <div className="mb-6">
-          <Notice tone="rose" title="Your verification has lapsed">
-            Shares cannot move to or from your wallet until it is renewed.{" "}
+          <Notice tone="rose" title={t("pf.lapsedTitle")}>
+            {t("pf.lapsedBody")}{" "}
             <Link href="/onboarding" className="font-semibold underline">
-              Renew verification
+              {t("pf.renew")}
             </Link>
           </Notice>
         </div>
       ) : me?.kyc?.status !== "APPROVED" ? (
         <div className="mb-6">
-          <Notice tone="amber" title="Your wallet is not verified">
+          <Notice tone="amber" title={t("pf.unverifiedTitle")}>
+            {t("pf.unverifiedBody")}{" "}
             <Link href="/onboarding" className="font-semibold underline">
-              Complete verification
-            </Link>{" "}
-            to hold and receive shares.
+              {t("pf.verifyLink")}
+            </Link>
           </Notice>
         </div>
       ) : me.kyc.expiresAt && new Date(me.kyc.expiresAt).getTime() - now < 30 * 86_400_000 ? (
         <div className="mb-6">
-          <Notice tone="amber" title={`Verification renewal due by ${formatDate(new Date(me.kyc.expiresAt))}`}>
-            The compliance team will review your file. Tell them about any change to your address, document or
-            circumstances before then.
+          <Notice tone="amber" title={t("pf.renewDue", { date: formatDate(new Date(me.kyc.expiresAt)) })}>
+            {t("pf.renewDueBody")}
           </Notice>
         </div>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card className="grid grid-cols-2 gap-5 p-5 lg:col-span-2">
-          <Stat label="Portfolio value" value={formatUsd(totalValue)} hint={`${holdings.filter((h) => h.balance !== "0").length} positions`} />
-          <Stat label="Claimable income" value={formatUsd(totalOwed)} hint={`${formatUsd(totalClaimed)} claimed to date`} />
           <Stat
-            label="Investor status"
-            value={identity?.registered ? INVESTOR_TIERS[identity.tier] : "Not verified"}
-            hint={identity?.registered ? `${countryByNumeric(identity.country)?.name ?? ""} · KYC to ${formatDate(identity.expiresAt)}` : undefined}
+            label={t("pf.value")}
+            value={formatTaka(totalValue)}
+            hint={t("pf.positions", { n: formatNumber(holdings.filter((h) => h.balance !== "0").length) })}
+          />
+          <Stat
+            label={t("pf.claimable")}
+            value={formatTaka(totalOwed)}
+            hint={t("pf.received", { gross: formatTaka(totalClaimed), tax: formatTaka(totalTax) })}
+          />
+          <Stat
+            label={t("pf.status")}
+            value={identity?.registered ? text(`tier.${identity.tier}`, String(identity.tier)) : t("pf.notVerified")}
+            hint={
+              identity?.registered
+                ? [
+                    t("pf.kycTo", {
+                      country: country ? countryName(country.alpha2, country.name) : "",
+                      date: formatDate(identity.expiresAt),
+                    }),
+                    category ? t("pf.taxCategory", { category: lang === "bn" ? category.labelBn : category.label }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : undefined
+            }
           />
           <div className="flex items-end">
             <Button variant="accent" loading={tx.busy} disabled={totalOwed === 0n} onClick={() => void claimAll().catch(() => {})}>
-              Claim all income
+              {t("pf.claimAll")}
             </Button>
           </div>
         </Card>
         <Card className="p-4">
-          <p className="px-1 text-sm font-semibold text-slate-900">Allocation</p>
-          <AllocationChart data={holdings.filter((h) => h.value !== "0").map((h) => ({ name: h.symbol, value: toNumber(h.value, USDC) }))} />
+          <p className="px-1 text-sm font-semibold text-slate-900">{t("pf.allocation")}</p>
+          <AllocationChart data={holdings.filter((h) => h.value !== "0").map((h) => ({ name: h.symbol, value: toNumber(h.value, TAKA) }))} />
           <ul className="space-y-1 px-1 text-xs">
             {holdings
               .filter((h) => h.value !== "0")
@@ -133,10 +164,10 @@ function Portfolio() {
                 <li key={h.token} className="flex items-center justify-between">
                   <span className="flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full" style={{ background: SLICE_COLOURS[i % SLICE_COLOURS.length] }} />
-                    {h.name}
+                    {assetName(h.token, h.name)}
                   </span>
                   <span className="tabular-nums text-slate-600">
-                    {totalValue ? ((Number(h.value) / Number(totalValue)) * 100).toFixed(1) : 0}%
+                    {digits(`${totalValue ? ((Number(h.value) / Number(totalValue)) * 100).toFixed(1) : "0"}%`)}
                   </span>
                 </li>
               ))}
@@ -145,62 +176,75 @@ function Portfolio() {
       </div>
 
       <Card className="mt-6">
-        <CardHeader title="Holdings" />
+        <CardHeader title={t("pf.holdings")} />
         {portfolio.isLoading ? (
           <Skeleton className="m-5 h-32" />
         ) : holdings.length ? (
-          <Table head={["Asset", "Shares", "Locked", "NAV", "Value", "Claimable", "Claimed", ""]}>
+          <Table
+            head={[t("th.asset"), t("th.shares"), t("th.locked"), t("th.nav"), t("th.value"), t("th.claimable"), t("th.received"), t("th.tax"), ""]}
+          >
             {holdings.map((h, i) => (
               <tr key={h.token}>
                 <Td>
                   <Link href={`/assets/${h.token}`} className="font-medium text-slate-900 hover:underline">
-                    {h.name}
+                    {assetName(h.token, h.name)}
                   </Link>
                   <span className="ml-2 font-mono text-xs text-slate-400">{h.symbol}</span>
                   {h.frozen && (
                     <span className="ml-2">
-                      <Badge tone="rose">Frozen</Badge>
+                      <Badge tone="rose">{t("pf.frozen")}</Badge>
                     </span>
                   )}
                 </Td>
                 <Td className="tabular-nums">{formatShares(h.balance)}</Td>
                 <Td className="tabular-nums">{h.locked !== "0" ? formatShares(h.locked) : "—"}</Td>
-                <Td className="tabular-nums">{formatUsd(h.navPerShare)}</Td>
-                <Td className="font-medium tabular-nums">{formatUsd(h.value)}</Td>
-                <Td className="tabular-nums text-teal-700">{formatUsd(owed[i] ?? 0n)}</Td>
-                <Td className="tabular-nums">{formatUsd(h.incomeClaimed)}</Td>
+                <Td className="tabular-nums">{formatTaka(h.navPerShare)}</Td>
+                <Td className="font-medium tabular-nums">{formatTaka(h.value)}</Td>
+                <Td className="tabular-nums text-teal-700">{formatTaka(owed[i] ?? 0n)}</Td>
+                <Td className="tabular-nums">{formatTaka(h.incomeClaimed)}</Td>
+                <Td className="tabular-nums text-slate-500">{formatTaka(h.taxWithheld)}</Td>
                 <Td>
                   <Link href={`/assets/${h.token}`} className="text-sm font-medium text-teal-700 hover:underline">
-                    Manage
+                    {t("pf.manage")}
                   </Link>
                 </Td>
               </tr>
             ))}
           </Table>
         ) : (
-          <Empty title="No positions yet" body="Subscribe to an asset from the marketplace." action={<Link href="/" className="text-sm font-medium text-teal-700 underline">Browse assets</Link>} />
+          <Empty
+            title={t("pf.empty")}
+            body={t("pf.emptyBody")}
+            action={
+              <Link href="/" className="text-sm font-medium text-teal-700 underline">
+                {t("pf.browse")}
+              </Link>
+            }
+          />
         )}
       </Card>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <Card>
-          <CardHeader title="Your requests" description="Subscriptions and redemptions wait for a compliance officer" />
+          <CardHeader title={t("pf.requests")} description={t("pf.requestsBody")} />
           {requests.data?.length ? (
-            <Table head={["#", "Type", "Asset", "Amount", "Status", ""]}>
+            <Table head={["#", t("th.type"), t("th.asset"), t("th.amount"), t("th.status"), ""]}>
               {requests.data.map((r) => (
                 <tr key={r.id}>
-                  <Td className="text-slate-500">{r.id}</Td>
-                  <Td>{REQUEST_KINDS[r.kind]}</Td>
+                  <Td className="text-slate-500">{digits(r.id)}</Td>
+                  <Td>{text(`requestKind.${r.kind}`, String(r.kind))}</Td>
                   <Td>{r.symbol}</Td>
-                  <Td className="tabular-nums">{r.kind === 0 ? formatUsd(r.amount) : `${formatShares(r.amount)} sh`}</Td>
+                  <Td className="tabular-nums">
+                    {r.kind === 0 ? formatTaka(r.amount) : t("pf.sharesShort", { n: formatShares(r.amount) })}
+                  </Td>
                   <Td>
-                    <Badge tone={STATUS_TONE[r.status]}>{REQUEST_STATUSES[r.status]}</Badge>
+                    <Badge tone={STATUS_TONE[r.status]}>{text(`requestStatus.${r.status}`, String(r.status))}</Badge>
                     {r.reason && <p className="mt-1 max-w-56 whitespace-normal text-xs text-slate-500">{r.reason}</p>}
                   </Td>
                   <Td>
                     {r.status === 0 && r.requestedBy === address?.toLowerCase() && (
                       <Button size="sm" variant="secondary" loading={tx.busy} onClick={() => void cancel(r.id).catch(() => {})}>
-                        Cancel
+                        {t("common.cancel")}
                       </Button>
                     )}
                   </Td>
@@ -208,18 +252,20 @@ function Portfolio() {
               ))}
             </Table>
           ) : (
-            <Empty title="No requests" />
+            <Empty title={t("pf.noRequests")} />
           )}
         </Card>
         <Card>
-          <CardHeader title="Income received" />
+          <CardHeader title={t("pf.incomeReceived")} />
           {portfolio.data?.claims.length ? (
-            <Table head={["Date", "Asset", "Amount", "Transaction"]}>
+            <Table head={[t("th.date"), t("th.asset"), t("th.gross"), t("th.tax"), t("th.net"), t("th.tx")]}>
               {portfolio.data.claims.slice(0, 12).map((c) => (
                 <tr key={c.txHash}>
                   <Td>{formatDate(c.timestamp)}</Td>
                   <Td>{c.symbol}</Td>
-                  <Td className="tabular-nums">{formatUsd(c.amount)}</Td>
+                  <Td className="tabular-nums">{formatTaka(c.amount)}</Td>
+                  <Td className="tabular-nums text-slate-500">{formatTaka(c.tax)}</Td>
+                  <Td className="tabular-nums font-medium">{formatTaka(BigInt(c.amount) - BigInt(c.tax ?? 0))}</Td>
                   <Td>
                     <TxLink hash={c.txHash} />
                   </Td>
@@ -227,7 +273,7 @@ function Portfolio() {
               ))}
             </Table>
           ) : (
-            <Empty title="No income claimed yet" />
+            <Empty title={t("pf.noIncome")} />
           )}
         </Card>
       </div>

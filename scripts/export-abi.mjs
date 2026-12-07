@@ -15,7 +15,7 @@ const contracts = [
   "AssetFactory",
   "IdentityRegistry",
   "IssuanceDesk",
-  "MockUSDC",
+  "MockStablecoin",
 ];
 
 const camel = (name) => name[0].toLowerCase() + name.slice(1);

@@ -11,7 +11,7 @@ import {BaseTest} from "../Base.t.sol";
 contract IssuanceDeskTest is BaseTest {
     function _subscribe(address investor, uint256 payment, uint256 minShares) internal returns (uint256 id) {
         vm.startPrank(investor);
-        usdc.approve(address(desk), payment);
+        cash.approve(address(desk), payment);
         id = desk.requestSubscription(address(token), payment, minShares);
         vm.stopPrank();
     }
@@ -19,9 +19,9 @@ contract IssuanceDeskTest is BaseTest {
     // --- subscriptions ---------------------------------------------------------------------
 
     function test_SubscriptionEscrowsThenMintsAtNav() public {
-        uint256 treasuryBefore = usdc.balanceOf(treasury);
+        uint256 treasuryBefore = cash.balanceOf(treasury);
         uint256 id = _subscribe(alice, 5000e6, 500e18);
-        assertEq(usdc.balanceOf(address(desk)), 5000e6);
+        assertEq(cash.balanceOf(address(desk)), 5000e6);
 
         IssuanceDesk.Request memory r = desk.getRequest(id);
         assertEq(uint8(r.kind), uint8(IssuanceDesk.Kind.Subscription));
@@ -31,8 +31,8 @@ contract IssuanceDeskTest is BaseTest {
         vm.prank(officer);
         desk.approve(id);
         assertEq(token.balanceOf(alice), 500e18);
-        assertEq(usdc.balanceOf(treasury) - treasuryBefore, 5000e6);
-        assertEq(usdc.balanceOf(address(desk)), 0);
+        assertEq(cash.balanceOf(treasury) - treasuryBefore, 5000e6);
+        assertEq(cash.balanceOf(address(desk)), 0);
 
         r = desk.getRequest(id);
         assertEq(uint8(r.status), uint8(IssuanceDesk.Status.Approved));
@@ -59,13 +59,13 @@ contract IssuanceDeskTest is BaseTest {
     }
 
     function test_RejectRefunds() public {
-        uint256 before = usdc.balanceOf(alice);
+        uint256 before = cash.balanceOf(alice);
         uint256 id = _subscribe(alice, 5000e6, 0);
         vm.expectEmit(address(desk));
         emit IssuanceDesk.RequestRejected(id, officer, "source of funds unclear");
         vm.prank(officer);
         desk.reject(id, "source of funds unclear");
-        assertEq(usdc.balanceOf(alice), before);
+        assertEq(cash.balanceOf(alice), before);
         assertEq(uint8(desk.getRequest(id).status), uint8(IssuanceDesk.Status.Rejected));
     }
 
@@ -75,10 +75,10 @@ contract IssuanceDeskTest is BaseTest {
         vm.prank(bob);
         desk.cancelRequest(id);
 
-        uint256 before = usdc.balanceOf(alice);
+        uint256 before = cash.balanceOf(alice);
         vm.prank(alice);
         desk.cancelRequest(id);
-        assertEq(usdc.balanceOf(alice) - before, 5000e6);
+        assertEq(cash.balanceOf(alice) - before, 5000e6);
 
         vm.expectRevert(abi.encodeWithSelector(IssuanceDesk.NotPending.selector, id));
         vm.prank(officer);
@@ -87,7 +87,7 @@ contract IssuanceDeskTest is BaseTest {
 
     function test_RevertWhen_SubscriberNotVerified() public {
         vm.startPrank(eve);
-        usdc.approve(address(desk), 1000e6);
+        cash.approve(address(desk), 1000e6);
         vm.expectRevert(abi.encodeWithSelector(IssuanceDesk.NotVerified.selector, eve));
         desk.requestSubscription(address(token), 1000e6, 0);
         vm.stopPrank();
@@ -97,11 +97,11 @@ contract IssuanceDeskTest is BaseTest {
         vm.prank(operator);
         registry.setStatus(assetId, AssetRegistry.AssetStatus.Suspended);
         vm.startPrank(alice);
-        usdc.approve(address(desk), 1000e6);
+        cash.approve(address(desk), 1000e6);
         vm.expectRevert(abi.encodeWithSelector(IssuanceDesk.AssetNotActive.selector, address(token)));
         desk.requestSubscription(address(token), 1000e6, 0);
-        vm.expectRevert(abi.encodeWithSelector(IssuanceDesk.AssetNotActive.selector, address(usdc)));
-        desk.requestSubscription(address(usdc), 1000e6, 0);
+        vm.expectRevert(abi.encodeWithSelector(IssuanceDesk.AssetNotActive.selector, address(cash)));
+        desk.requestSubscription(address(cash), 1000e6, 0);
         vm.stopPrank();
     }
 
@@ -116,13 +116,13 @@ contract IssuanceDeskTest is BaseTest {
         uint256 id = desk.requestRedemption(address(token), 400e18, 4400e6);
         assertEq(token.lockedBalance(alice), 400e18);
 
-        uint256 before = usdc.balanceOf(alice);
+        uint256 before = cash.balanceOf(alice);
         vm.prank(officer);
         desk.approve(id);
         assertEq(token.balanceOf(alice), 600e18);
         assertEq(token.lockedBalance(alice), 0);
         assertEq(token.totalSupply(), 600e18);
-        assertEq(usdc.balanceOf(alice) - before, 4400e6);
+        assertEq(cash.balanceOf(alice) - before, 4400e6);
         assertEq(desk.getRequest(id).settled, 4400e6);
     }
 

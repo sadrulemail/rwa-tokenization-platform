@@ -18,6 +18,7 @@ import { JwtAuthGuard, RolesGuard } from "./common/auth.guards";
 import { APP_CONFIG, type AppConfig, loadConfig } from "./config";
 import { ENTITIES } from "./database/entities";
 import { InitialSchema1762300000000 } from "./database/migrations/1762300000000-InitialSchema";
+import { BangladeshProfile1765100000000 } from "./database/migrations/1765100000000-BangladeshProfile";
 import { ComplianceController, KycController } from "./kyc/kyc.controller";
 import { KycService } from "./kyc/kyc.service";
 import { ScreeningService } from "./kyc/screening.service";
@@ -83,7 +84,7 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     url: config.databaseUrl,
     schema: "app",
     entities: ENTITIES,
-    migrations: [InitialSchema1762300000000],
+    migrations: [InitialSchema1762300000000, BangladeshProfile1765100000000],
     migrationsTableName: "migrations",
     synchronize: false,
     logging: ["error"],

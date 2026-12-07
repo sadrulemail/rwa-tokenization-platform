@@ -31,7 +31,8 @@ describe("CSV export", () => {
     expect(units("1250500000", 6)).toBe("1250.5");
     expect(units(10n ** 18n, 18)).toBe("1");
     expect(units(null, 6)).toBe("");
-    expect(isoTime("1762300800")).toBe("2025-11-05T00:00:00.000Z");
+    expect(isoTime("1762300800")).toBe("2025-11-05T06:00:00+06:00");
+    expect(isoTime(1782842400)).toBe("2026-07-01T00:00:00+06:00"); // midnight in Dhaka
   });
 
   it("makes safe file names", () => {

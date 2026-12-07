@@ -29,6 +29,9 @@ export const ONCHAIN_ACTIONS = [
   "COUNTRY_RESTRICTION_UPDATED",
   "ASSET_STATUS_CHANGED",
   "SHARES_TRANSFERRED",
+  "WITHHOLDING_RATES_UPDATED",
+  "TAX_COLLECTOR_UPDATED",
+  "TAX_DEFAULTS_UPDATED",
 ] as const;
 
 class RecordOnchainDto {
@@ -76,12 +79,12 @@ class ListAuditQuery {
   @Matches(/^[A-Z_]{2,64}$/)
   action?: string;
 
-  /** First day (UTC), "YYYY-MM-DD". */
+  /** First day (Dhaka), "YYYY-MM-DD". */
   @IsOptional()
   @Matches(DAY_PATTERN)
   from?: string;
 
-  /** Last day (UTC), inclusive. */
+  /** Last day (Dhaka), inclusive. */
   @IsOptional()
   @Matches(DAY_PATTERN)
   to?: string;

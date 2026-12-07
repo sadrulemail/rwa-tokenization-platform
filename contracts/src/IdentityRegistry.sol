@@ -10,8 +10,11 @@ import {IIdentityRegistry} from "./interfaces/IIdentityRegistry.sol";
 contract IdentityRegistry is AccessControl, IIdentityRegistry {
     bytes32 public constant REGISTRAR_ROLE = keccak256("REGISTRAR_ROLE");
     uint8 public constant MAX_TIER = 3;
+    /// @notice Highest withholding-tax category; AssetToken keeps one rate per category 0..7.
+    uint8 public constant MAX_TAX_CATEGORY = 7;
 
     mapping(address wallet => Investor) private _investors;
+    mapping(address wallet => uint8) private _taxCategory;
     uint256 public investorCount;
 
     constructor(address admin) {
@@ -46,6 +49,21 @@ contract IdentityRegistry is AccessControl, IIdentityRegistry {
         delete _investors[wallet];
         investorCount -= 1;
         emit InvestorRevoked(wallet);
+        if (_taxCategory[wallet] != 0) {
+            delete _taxCategory[wallet];
+            emit TaxCategorySet(wallet, 0);
+        }
+    }
+
+    function setTaxCategory(address wallet, uint8 category) external onlyRole(REGISTRAR_ROLE) {
+        if (!_investors[wallet].registered) revert NotRegistered(wallet);
+        if (category > MAX_TAX_CATEGORY) revert InvalidTaxCategory(category);
+        _taxCategory[wallet] = category;
+        emit TaxCategorySet(wallet, category);
+    }
+
+    function taxCategoryOf(address wallet) external view returns (uint8) {
+        return _taxCategory[wallet];
     }
 
     function isVerified(address wallet) external view returns (bool) {

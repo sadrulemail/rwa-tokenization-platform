@@ -23,7 +23,8 @@ export const asset = onchainTable(
     valuationAt: t.bigint().notNull(),
     valuationReportHash: t.hex().notNull(),
     incomeDeposited: t.bigint().notNull(),
-    incomeClaimed: t.bigint().notNull(),
+    incomeClaimed: t.bigint().notNull(), // gross, including tax withheld
+    taxWithheld: t.bigint().notNull(),
     distributionCount: t.integer().notNull(),
     paused: t.boolean().notNull(),
     createdAt: t.bigint().notNull(),
@@ -55,7 +56,8 @@ export const holding = onchainTable(
     balance: t.bigint().notNull(),
     locked: t.bigint().notNull(),
     frozen: t.boolean().notNull(),
-    incomeClaimed: t.bigint().notNull(),
+    incomeClaimed: t.bigint().notNull(), // gross, including tax withheld
+    taxWithheld: t.bigint().notNull(),
     firstAcquiredAt: t.bigint(),
     updatedAt: t.bigint().notNull(),
   }),
@@ -106,11 +108,13 @@ export const incomeClaim = onchainTable(
     id: t.text().primaryKey(),
     token: t.hex().notNull(),
     account: t.hex().notNull(),
-    amount: t.bigint().notNull(),
+    amount: t.bigint().notNull(), // gross income paid out
+    tax: t.bigint().notNull(), // withheld at source and sent to the tax collector
+    taxCategory: t.integer().notNull(), // the claimant's category in the identity registry at the time
     timestamp: t.bigint().notNull(),
     txHash: t.hex().notNull(),
   }),
-  (table) => ({ accountIdx: index().on(table.account) }),
+  (table) => ({ accountIdx: index().on(table.account), tokenIdx: index().on(table.token, table.timestamp) }),
 );
 
 export const deskRequest = onchainTable(
@@ -145,6 +149,7 @@ export const investor = onchainTable("investor", (t) => ({
   country: t.integer().notNull(),
   tier: t.integer().notNull(),
   expiresAt: t.bigint().notNull(),
+  taxCategory: t.integer().notNull(), // withholding-tax category, 0 = not assessed
   registeredAt: t.bigint().notNull(),
   updatedAt: t.bigint().notNull(),
 }));

@@ -2,6 +2,7 @@
 
 import {
   ASSET_CLASSES,
+  BD_DIVISIONS,
   assetComplianceAbi,
   assetFactoryAbi,
   assetRegistryAbi,
@@ -11,7 +12,11 @@ import {
   getDeployment,
   INVESTOR_TIERS,
   issuanceDeskAbi,
-  mockUSDCAbi,
+  mockStablecoinAbi,
+  PLAN_AUTHORITIES,
+  SHARIAH_STRUCTURES,
+  TAX_CATEGORIES,
+  WITHHOLDING_PRESETS,
 } from "@rwa/contracts";
 import { type FormEvent, useState } from "react";
 import { type Abi, isAddress, keccak256, toHex } from "viem";
@@ -20,7 +25,7 @@ import { useAccount, useReadContract } from "wagmi";
 import { AddressTag, Badge, Button, Card, CardHeader, Empty, Field, Input, Notice, PageHeader, Select, Skeleton, Table, Td, Textarea } from "@/components/ui";
 import { apiFetch, type Asset } from "@/lib/api";
 import { CHAIN_ID } from "@/lib/env";
-import { formatDate, formatShares, formatUsd, parseAmount, SHARES, USDC } from "@/lib/format";
+import { formatBps, formatDate, formatShares, formatTaka, parseAmount, SHARES, TAKA } from "@/lib/format";
 import { useAssets, useHolders } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { useTx } from "@/lib/tx";
@@ -60,6 +65,11 @@ export default function AdminAssetsPage() {
           {(role === "COMPLIANCE_OFFICER" || role === "ADMIN") && <RulesCard asset={asset} />}
           {(role === "ASSET_MANAGER" || role === "ADMIN") && <AllocationCard asset={asset} />}
           {(role === "ASSET_MANAGER" || role === "ADMIN") && <StatusCard asset={asset} />}
+          {role === "ADMIN" && (
+            <div className="lg:col-span-2">
+              <WithholdingCard asset={asset} />
+            </div>
+          )}
           <div className="lg:col-span-2">
             <CapTable asset={asset} />
           </div>
@@ -76,16 +86,16 @@ function ValuationCard({ asset }: { asset: Asset }) {
   const [nav, setNav] = useState("");
   const [value, setValue] = useState("");
   const [report, setReport] = useState("");
-  const navUnits = parseAmount(nav, USDC);
-  const valueUnits = parseAmount(value, USDC);
+  const navUnits = parseAmount(nav, TAKA);
+  const valueUnits = parseAmount(value, TAKA);
   return (
     <Card>
-      <CardHeader title="Publish valuation" description={`Current NAV ${formatUsd(asset.navPerShare)} · valued ${formatDate(asset.valuationAt)}`} />
+      <CardHeader title="Publish valuation" description={`Current NAV ${formatTaka(asset.navPerShare)} · valued ${formatDate(asset.valuationAt)}`} />
       <div className="grid gap-4 p-5 sm:grid-cols-2">
-        <Field label="NAV per share (USDC)">
+        <Field label="NAV per share (BDT)">
           <Input value={nav} onChange={(e) => setNav(e.target.value)} placeholder="10.55" inputMode="decimal" />
         </Field>
-        <Field label="Asset value (USDC)">
+        <Field label="Asset value (BDT)">
           <Input value={value} onChange={(e) => setValue(e.target.value)} placeholder="25,300,000" inputMode="decimal" />
         </Field>
         <div className="sm:col-span-2">
@@ -107,7 +117,7 @@ function ValuationCard({ asset }: { asset: Asset }) {
                     functionName: "updateValuation",
                     args: [navUnits, valueUnits, keccak256(toHex(report.trim()))],
                   },
-                  audit(asset, "VALUATION_UPDATED", `${asset.symbol} NAV set to ${formatUsd(navUnits)} (${report.trim()})`),
+                  audit(asset, "VALUATION_UPDATED", `${asset.symbol} NAV set to ${formatTaka(navUnits)} (${report.trim()})`),
                 )
                 .then(() => {
                   setNav("");
@@ -130,10 +140,10 @@ function IncomeCard({ asset }: { asset: Asset }) {
   const { address } = useAccount();
   const [amount, setAmount] = useState("");
   const [statement, setStatement] = useState("");
-  const units = parseAmount(amount, USDC);
+  const units = parseAmount(amount, TAKA);
   const allowance = useReadContract({
     address: deployment.settlementToken,
-    abi: mockUSDCAbi,
+    abi: mockStablecoinAbi,
     functionName: "allowance",
     args: [address!, asset.token],
     query: { enabled: !!address },
@@ -143,9 +153,9 @@ function IncomeCard({ asset }: { asset: Asset }) {
   const deposit = async () => {
     if (!units) return;
     if ((allowance.data ?? 0n) < units) {
-      await tx.run("Stablecoin approved", {
+      await tx.run("Taka spending approved", {
         address: deployment.settlementToken,
-        abi: mockUSDCAbi as Abi,
+        abi: mockStablecoinAbi as Abi,
         functionName: "approve",
         args: [asset.token, units],
       });
@@ -153,7 +163,7 @@ function IncomeCard({ asset }: { asset: Asset }) {
     await tx.run(
       "Income deposited",
       { address: asset.token, abi: assetTokenAbi as Abi, functionName: "depositIncome", args: [units, keccak256(toHex(statement.trim()))] },
-      audit(asset, "INCOME_DEPOSITED", `${asset.symbol} ${statement.trim()}: ${formatUsd(units)}`),
+      audit(asset, "INCOME_DEPOSITED", `${asset.symbol} ${statement.trim()}: ${formatTaka(units)}`),
     );
     setAmount("");
     setStatement("");
@@ -161,9 +171,9 @@ function IncomeCard({ asset }: { asset: Asset }) {
 
   return (
     <Card>
-      <CardHeader title="Distribute income" description={`${formatUsd(asset.incomeDeposited)} paid so far in ${asset.distributionCount} distributions`} />
+      <CardHeader title="Distribute income" description={`${formatTaka(asset.incomeDeposited)} paid so far in ${asset.distributionCount} distributions`} />
       <div className="grid gap-4 p-5 sm:grid-cols-2">
-        <Field label="Amount (USDC)" hint={perShare ? `${formatUsd(perShare)} per share to ${asset.holderCount} holders` : undefined}>
+        <Field label="Amount (BDT)" hint={perShare ? `${formatTaka(perShare)} per share to ${asset.holderCount} holders` : undefined}>
           <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="95,000" inputMode="decimal" />
         </Field>
         <Field label="Period statement">
@@ -453,7 +463,7 @@ function CapTable({ asset }: { asset: Asset }) {
                 <AddressTag address={h.account} />
               </Td>
               <Td className="tabular-nums">{formatShares(h.balance)}</Td>
-              <Td className="tabular-nums">{supply ? ((Number(BigInt(h.balance) * 10_000n / supply) / 100).toFixed(2)) : 0}%</Td>
+              <Td className="tabular-nums">{supply ? (Number((BigInt(h.balance) * 1_000_000n) / supply) / 10_000).toFixed(2) : 0}%</Td>
               <Td className="tabular-nums">{h.locked !== "0" ? formatShares(h.locked) : "—"}</Td>
               <Td>{h.country ? countryByNumeric(h.country)?.name : "—"}</Td>
               <Td>{h.tier ? INVESTOR_TIERS[h.tier] : "—"}</Td>
@@ -469,12 +479,151 @@ function CapTable({ asset }: { asset: Asset }) {
   );
 }
 
-const DOCS_PLACEHOLDER = "Title register\nSPV articles of association\nValuation report";
+/**
+ * Withholding rates the token deducts from income claims, one per tax category, and the account the
+ * tax is sent to. The admin can also make them the defaults for assets tokenized later.
+ */
+function WithholdingCard({ asset }: { asset: Asset }) {
+  const tx = useTx();
+  const token = asset.token as `0x${string}`;
+  const rates = useReadContract({ address: token, abi: assetTokenAbi, functionName: "withholdingRates" });
+  const collector = useReadContract({ address: token, abi: assetTokenAbi, functionName: "taxCollector" });
+  const current = (rates.data as readonly number[] | undefined)?.map(Number);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const [newCollector, setNewCollector] = useState("");
+  const values = draft ?? current?.map((bps) => (bps / 100).toString()) ?? [];
+  const bps = values.map((v) => Math.round(Number(v) * 100));
+  const valid = bps.length === 8 && bps.every((b) => Number.isInteger(b) && b >= 0 && b <= 5000);
+  const changed = valid && !!current && bps.some((b, i) => b !== current[i]);
+  const collectorAddress = (collector.data as string | undefined) ?? "";
+  const hasCollector = !!collectorAddress && !/^0x0+$/.test(collectorAddress);
+
+  const saveRates = () =>
+    tx.run(
+      `${asset.symbol} withholding rates updated`,
+      { address: token, abi: assetTokenAbi as Abi, functionName: "setWithholdingRates", args: [bps] },
+      audit(asset, "WITHHOLDING_RATES_UPDATED", `${asset.symbol} withholding rates (bps by category 0-7): ${bps.join(", ")}`),
+    ).then(() => setDraft(null));
+
+  const saveCollector = () =>
+    tx.run(
+      `${asset.symbol} tax collection account changed`,
+      { address: token, abi: assetTokenAbi as Abi, functionName: "setTaxCollector", args: [newCollector] },
+      audit(asset, "TAX_COLLECTOR_UPDATED", `${asset.symbol} tax collection account set to ${newCollector}`),
+    ).then(() => setNewCollector(""));
+
+  const saveDefaults = () =>
+    tx.run(
+      "Defaults for new assets updated",
+      {
+        address: deployment.assetFactory,
+        abi: assetFactoryAbi as Abi,
+        functionName: "setTaxDefaults",
+        args: [collectorAddress, bps],
+      },
+      {
+        action: "TAX_DEFAULTS_UPDATED",
+        entityType: "FACTORY",
+        summary: `New assets start with tax collection account ${collectorAddress} and withholding rates ${bps.join(", ")} bps`,
+      },
+    );
+
+  return (
+    <Card>
+      <CardHeader
+        title="Tax deducted at source"
+        description={`Rates ${asset.symbol} deducts when a holder claims income, by the holder's tax category. ${formatTaka(asset.taxWithheld)} deducted so far.`}
+      />
+      <div className="space-y-4 p-5">
+        {!current ? (
+          <Skeleton className="h-40" />
+        ) : (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {WITHHOLDING_PRESETS.map((p) => (
+                <Button key={p.id} size="sm" variant="secondary" onClick={() => setDraft(p.rates.map((r) => (r / 100).toString()))}>
+                  {p.label}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-slate-500">
+              Presets follow the published FY 2026-27 rates; confirm them with a tax adviser. Residents without proof of return pay 50% more.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {TAX_CATEGORIES.map((c, i) => (
+                <Field key={c.id} label={`${c.id}. ${c.label}`} hint={`On-chain now: ${formatBps(current[i] ?? 0)}`}>
+                  <Input
+                    inputMode="decimal"
+                    value={values[i] ?? ""}
+                    onChange={(e) => setDraft(values.map((v, j) => (j === i ? e.target.value : v)))}
+                    aria-label={`Rate for ${c.label} (%)`}
+                  />
+                </Field>
+              ))}
+            </div>
+            {!valid && <Notice tone="rose">Each rate is a percentage from 0 to 50 with at most two decimals.</Notice>}
+            {!hasCollector && <Notice tone="amber">Set the tax collection account before setting any rate above zero.</Notice>}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="accent" size="sm" loading={tx.busy} disabled={!changed} onClick={() => void saveRates().catch(() => {})}>
+                Save rates for {asset.symbol}
+              </Button>
+              <Button size="sm" variant="secondary" loading={tx.busy} disabled={!valid} onClick={() => void saveDefaults().catch(() => {})}>
+                Use as defaults for new assets
+              </Button>
+            </div>
+          </>
+        )}
+        <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-[1fr_auto] sm:items-end">
+          <Field
+            label="Tax collection account"
+            hint={hasCollector ? <>Now <AddressTag address={collectorAddress} /></> : "Not set"}
+          >
+            <Input placeholder="0x…" value={newCollector} onChange={(e) => setNewCollector(e.target.value.trim())} />
+          </Field>
+          <Button size="sm" variant="secondary" loading={tx.busy} disabled={!isAddress(newCollector)} onClick={() => void saveCollector().catch(() => {})}>
+            Change account
+          </Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+const DOCS_PLACEHOLDER = "Title deed (dolil) and mutation khatian\nRAJUK plan approval\nSPV memorandum and articles\nValuation report";
+
+const lines = (text: string) =>
+  text
+    .split("\n")
+    .map((h) => h.trim())
+    .filter(Boolean);
+
+/** Land record of a property from the create form; empty optional fields are left out. */
+function propertyFrom(s: (k: string) => string) {
+  const optional = (k: string) => s(k) || undefined;
+  const number = (k: string) => (s(k) ? Number(s(k).replace(/,/g, "")) : undefined);
+  return {
+    division: s("division"),
+    district: s("district"),
+    upazila: s("upazila"),
+    mouza: optional("mouza"),
+    khatian: optional("khatian"),
+    dag: optional("dag"),
+    landDecimals: number("landDecimals"),
+    floorAreaSqft: number("floorAreaSqft"),
+    planAuthority: optional("planAuthority"),
+    planApprovalRef: optional("planApprovalRef"),
+    mutationRef: optional("mutationRef"),
+    landTaxPaidTo: optional("landTaxPaidTo"),
+  };
+}
 
 function CreateAsset() {
   const { token } = useSession();
   const tx = useTx();
   const [open, setOpen] = useState(false);
+  const [assetClass, setAssetClass] = useState(0);
+  const [shariah, setShariah] = useState(false);
+  const [division, setDivision] = useState("Dhaka");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -503,13 +652,21 @@ function CreateAsset() {
           assetClass: Number(s("assetClass")),
           location: s("location"),
           description: s("description"),
-          highlights: s("highlights").split("\n").map((h) => h.trim()).filter(Boolean),
+          highlights: lines(s("highlights")),
           documents,
           targetYieldBps: Math.round(Number(s("targetYield") || 0) * 100),
           distributionFrequency: s("frequency"),
+          nameBn: s("nameBn") || undefined,
+          locationBn: s("locationBn") || undefined,
+          descriptionBn: s("descriptionBn") || undefined,
+          highlightsBn: lines(s("highlightsBn")),
+          shariah: shariah
+            ? { structure: s("shariahStructure"), board: s("shariahBoard"), certificateRef: s("shariahCertificate") || undefined }
+            : undefined,
+          property: assetClass === 0 ? propertyFrom(s) : undefined,
         },
       });
-      const nav = parseAmount(s("nav"), USDC);
+      const nav = parseAmount(s("nav"), TAKA);
       const maxSupply = parseAmount(s("maxSupply"), SHARES);
       if (!nav || !maxSupply) throw new Error("Enter a valid NAV and maximum supply");
       const lockupDays = Number(s("lockupDays") || 0);
@@ -569,13 +726,13 @@ function CreateAsset() {
       <CardHeader title="Tokenize a new asset" action={<Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Close</Button>} />
       <form onSubmit={submit} className="grid gap-4 p-5 md:grid-cols-3">
         <Field label="Name">
-          <Input name="name" required minLength={3} placeholder="Riverside Logistics Park" />
+          <Input name="name" required minLength={3} placeholder="Gulshan Lakeview Office Tower" />
         </Field>
         <Field label="Symbol">
-          <Input name="symbol" required maxLength={8} placeholder="RVLP" />
+          <Input name="symbol" required maxLength={8} placeholder="GLOT" />
         </Field>
         <Field label="Asset class">
-          <Select name="assetClass" defaultValue="0">
+          <Select name="assetClass" value={assetClass} onChange={(e) => setAssetClass(Number(e.target.value))}>
             {ASSET_CLASSES.map((c, i) => (
               <option key={c} value={i}>
                 {c}
@@ -584,10 +741,10 @@ function CreateAsset() {
           </Select>
         </Field>
         <Field label="Location">
-          <Input name="location" required placeholder="Rotterdam, Netherlands" />
+          <Input name="location" required placeholder="Gulshan 2, Dhaka" />
         </Field>
         <Field label="Jurisdiction (ISO code)">
-          <Input name="jurisdiction" required maxLength={2} placeholder="NL" />
+          <Input name="jurisdiction" required maxLength={2} defaultValue="BD" />
         </Field>
         <Field label="Distribution frequency">
           <Select name="frequency" defaultValue="Quarterly">
@@ -604,6 +761,105 @@ function CreateAsset() {
         <Field label="Highlights (one per line)">
           <Textarea name="highlights" rows={3} />
         </Field>
+        <Field label="Name in Bangla">
+          <Input name="nameBn" placeholder="গুলশান লেকভিউ অফিস টাওয়ার" lang="bn" />
+        </Field>
+        <Field label="Location in Bangla">
+          <Input name="locationBn" placeholder="গুলশান ২, ঢাকা" lang="bn" />
+        </Field>
+        <Field label="Highlights in Bangla (one per line)">
+          <Textarea name="highlightsBn" rows={3} lang="bn" />
+        </Field>
+        <div className="md:col-span-3">
+          <Field label="Description in Bangla" hint="Shown to investors who read the site in Bangla. Leave empty to show the English text.">
+            <Textarea name="descriptionBn" rows={3} lang="bn" />
+          </Field>
+        </div>
+        <div className="md:col-span-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
+            <input type="checkbox" checked={shariah} onChange={(e) => setShariah(e.target.checked)} className="h-4 w-4 rounded border-slate-300" />
+            Shariah-compliant structure, certified by a Shariah supervisory board
+          </label>
+        </div>
+        {shariah && (
+          <>
+            <Field label="Shariah structure">
+              <Select name="shariahStructure" defaultValue="IJARAH">
+                {SHARIAH_STRUCTURES.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Shariah board">
+              <Input name="shariahBoard" required minLength={3} placeholder="Shariah Supervisory Board of the issuer" />
+            </Field>
+            <Field label="Certificate reference">
+              <Input name="shariahCertificate" placeholder="SSB/2026/014" />
+            </Field>
+          </>
+        )}
+        {assetClass === 0 && (
+          <fieldset className="grid gap-4 rounded-xl border border-slate-200 p-4 md:col-span-3 md:grid-cols-3">
+            <legend className="px-1 text-sm font-semibold text-slate-900">Land and building record</legend>
+            <Field label="Division">
+              <Select name="division" value={division} onChange={(e) => setDivision(e.target.value)}>
+                {BD_DIVISIONS.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="District">
+              <Select name="district" key={division}>
+                {BD_DIVISIONS.find((d) => d.name === division)?.districts.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Upazila or thana">
+              <Input name="upazila" required minLength={2} placeholder="Gulshan" />
+            </Field>
+            <Field label="Mouza">
+              <Input name="mouza" placeholder="Bhatara" />
+            </Field>
+            <Field label="Khatian (RS/BS/city survey)">
+              <Input name="khatian" placeholder="BS 1123" />
+            </Field>
+            <Field label="Dag (plot) number">
+              <Input name="dag" placeholder="4512" />
+            </Field>
+            <Field label="Land (decimals)" hint="1 decimal = 435.6 sq ft; 1.65 decimals = 1 katha.">
+              <Input name="landDecimals" inputMode="decimal" placeholder="33" />
+            </Field>
+            <Field label="Floor area (sq ft)">
+              <Input name="floorAreaSqft" inputMode="numeric" placeholder="185,000" />
+            </Field>
+            <Field label="Plan approved by">
+              <Select name="planAuthority" defaultValue="RAJUK">
+                <option value="">Not applicable</option>
+                {PLAN_AUTHORITIES.map((x) => (
+                  <option key={x} value={x}>
+                    {x}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Plan approval reference">
+              <Input name="planApprovalRef" placeholder="RAJUK/DC/2019/1234" />
+            </Field>
+            <Field label="Mutation (namjari) case">
+              <Input name="mutationRef" placeholder="Namjari 2345/2020-21" />
+            </Field>
+            <Field label="Land development tax paid to (FY)">
+              <Input name="landTaxPaidTo" pattern="\d{4}-\d{2}" placeholder="2026-27" />
+            </Field>
+          </fieldset>
+        )}
         <Field label="Legal documents (one per line)" hint="Each is hashed; the combined hash goes on-chain.">
           <Textarea name="documents" rows={3} placeholder={DOCS_PLACEHOLDER} />
         </Field>
@@ -612,7 +868,7 @@ function CreateAsset() {
             <Input name="targetYield" inputMode="decimal" placeholder="6.5" />
           </Field>
         </div>
-        <Field label="Initial NAV per share (USDC)">
+        <Field label="Initial NAV per share (BDT)">
           <Input name="nav" required inputMode="decimal" placeholder="10.00" />
         </Field>
         <Field label="Authorised shares">

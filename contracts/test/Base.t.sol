@@ -9,7 +9,7 @@ import {AssetRegistry} from "../src/AssetRegistry.sol";
 import {AssetToken} from "../src/AssetToken.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {IssuanceDesk} from "../src/IssuanceDesk.sol";
-import {MockUSDC} from "../src/MockUSDC.sol";
+import {MockStablecoin} from "../src/MockStablecoin.sol";
 import {IAssetCompliance} from "../src/interfaces/IAssetCompliance.sol";
 
 /// @dev Deploys the whole platform the same way script/Deploy.s.sol does and lists one asset.
@@ -19,7 +19,7 @@ abstract contract BaseTest is Test {
     uint16 internal constant SG = 702;
     uint16 internal constant DE = 276;
 
-    uint256 internal constant NAV = 10e6; // 10.00 USDC per share
+    uint256 internal constant NAV = 10e6; // 10.00 taka per share
     uint256 internal constant MAX_SUPPLY = 1_000_000e18;
     uint64 internal constant START = 1_750_000_000;
 
@@ -36,7 +36,7 @@ abstract contract BaseTest is Test {
     address internal dave = makeAddr("dave"); // DE, retail
     address internal eve = makeAddr("eve"); // never verified
 
-    MockUSDC internal usdc;
+    MockStablecoin internal cash;
     IdentityRegistry internal identity;
     AssetRegistry internal registry;
     IssuanceDesk internal desk;
@@ -49,17 +49,17 @@ abstract contract BaseTest is Test {
     function setUp() public virtual {
         vm.warp(START);
         vm.startPrank(admin);
-        usdc = new MockUSDC(admin);
+        cash = new MockStablecoin(admin, "Taka Settlement Token", "BDTT");
         identity = new IdentityRegistry(admin);
         registry = new AssetRegistry(admin);
-        desk = new IssuanceDesk(admin, address(usdc), address(registry), treasury);
+        desk = new IssuanceDesk(admin, address(cash), address(registry), treasury);
         factory = new AssetFactory(
             admin,
             address(new AssetToken()),
             address(new AssetCompliance()),
             address(registry),
             address(identity),
-            address(usdc),
+            address(cash),
             AssetFactory.Operators({
                 admin: admin,
                 agent: officer,
@@ -88,14 +88,14 @@ abstract contract BaseTest is Test {
         address[5] memory funded = [alice, bob, carol, dave, eve];
         vm.startPrank(admin);
         for (uint256 i = 0; i < funded.length; ++i) {
-            usdc.mint(funded[i], 1_000_000e6);
+            cash.mint(funded[i], 1_000_000e6);
         }
-        usdc.mint(treasury, 10_000_000e6);
+        cash.mint(treasury, 10_000_000e6);
         vm.stopPrank();
 
         vm.startPrank(treasury);
-        usdc.approve(address(desk), type(uint256).max);
-        usdc.approve(address(token), type(uint256).max);
+        cash.approve(address(desk), type(uint256).max);
+        cash.approve(address(token), type(uint256).max);
         vm.stopPrank();
     }
 
@@ -109,10 +109,10 @@ abstract contract BaseTest is Test {
         returns (AssetFactory.AssetParams memory)
     {
         return AssetFactory.AssetParams({
-            name: "Harbourview Residences",
-            symbol: "HBVR",
+            name: "Gulshan Lakeview Office Tower",
+            symbol: "GLOT",
             assetClass: AssetRegistry.AssetClass.RealEstate,
-            jurisdiction: "GB",
+            jurisdiction: "BD",
             metadataURI: "https://api.example.org/metadata/1",
             documentHash: keccak256("title deed + SPV agreement"),
             maxSupply: MAX_SUPPLY,

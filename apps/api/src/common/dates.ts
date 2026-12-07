@@ -1,16 +1,22 @@
 import { BadRequestException } from "@nestjs/common";
+import { dhakaDayStart } from "@rwa/contracts";
 
-/** "YYYY-MM-DD" in UTC. */
+/**
+ * Report and statement periods are calendar days in Bangladesh Standard Time (UTC+06:00), so a
+ * statement "to 30 June" includes the evening of 30 June in Dhaka.
+ */
+
+/** "YYYY-MM-DD", a day in Dhaka. */
 export const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Unix seconds at 00:00:00 UTC of the given day. */
+/** Unix seconds at 00:00:00 Dhaka time of the given day. */
 export function dayStart(day: string): number {
-  const ms = Date.parse(`${day}T00:00:00Z`);
-  if (!DAY_PATTERN.test(day) || Number.isNaN(ms)) throw new BadRequestException(`Invalid date ${day}`);
-  return Math.floor(ms / 1000);
+  const start = DAY_PATTERN.test(day) ? dhakaDayStart(day) : Number.NaN;
+  if (Number.isNaN(start)) throw new BadRequestException(`Invalid date ${day}`);
+  return start;
 }
 
-/** Unix seconds at 23:59:59 UTC of the given day. */
+/** Unix seconds at 23:59:59 Dhaka time of the given day. */
 export function dayEnd(day: string): number {
   return dayStart(day) + 86_399;
 }

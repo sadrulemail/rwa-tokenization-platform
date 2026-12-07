@@ -8,7 +8,7 @@ import {StdUtils} from "forge-std/StdUtils.sol";
 import {AssetToken} from "../../src/AssetToken.sol";
 import {IdentityRegistry} from "../../src/IdentityRegistry.sol";
 import {IssuanceDesk} from "../../src/IssuanceDesk.sol";
-import {MockUSDC} from "../../src/MockUSDC.sol";
+import {MockStablecoin} from "../../src/MockStablecoin.sol";
 import {BaseTest} from "../Base.t.sol";
 
 /// @dev Drives random sequences of subscriptions, transfers, redemptions, income deposits,
@@ -16,7 +16,7 @@ import {BaseTest} from "../Base.t.sol";
 contract Handler is CommonBase, StdCheats, StdUtils {
     AssetToken internal token;
     IssuanceDesk internal desk;
-    MockUSDC internal usdc;
+    MockStablecoin internal cash;
     address internal officer;
     address internal valuator;
     address internal treasury;
@@ -27,7 +27,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     constructor(
         AssetToken token_,
         IssuanceDesk desk_,
-        MockUSDC usdc_,
+        MockStablecoin cash_,
         address officer_,
         address valuator_,
         address treasury_,
@@ -35,7 +35,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
     ) {
         token = token_;
         desk = desk_;
-        usdc = usdc_;
+        cash = cash_;
         officer = officer_;
         valuator = valuator_;
         treasury = treasury_;
@@ -54,7 +54,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         address investor = _actor(actorSeed);
         payment = bound(payment, 1e6, 50_000e6);
         vm.startPrank(investor);
-        usdc.approve(address(desk), payment);
+        cash.approve(address(desk), payment);
         uint256 id = desk.requestSubscription(address(token), payment, 0);
         vm.stopPrank();
         vm.prank(officer);
@@ -129,6 +129,7 @@ contract Handler is CommonBase, StdCheats, StdUtils {
 contract AssetTokenInvariantTest is BaseTest {
     Handler internal handler;
     address[] internal actors;
+    address internal taxOffice = makeAddr("taxOffice");
 
     function setUp() public override {
         super.setUp();
@@ -136,8 +137,20 @@ contract AssetTokenInvariantTest is BaseTest {
         actors.push(bob);
         actors.push(carol);
         actors.push(dave);
-        handler = new Handler(token, desk, usdc, officer, valuator, treasury, actors);
+        handler = new Handler(token, desk, cash, officer, valuator, treasury, actors);
         targetContract(address(handler));
+
+        // Withhold tax at different rates so claims exercise the tax path.
+        uint16[8] memory rates = [uint16(2250), 1500, 2250, 2000, 3000, 2500, 2000, 0];
+        vm.startPrank(admin);
+        token.setTaxCollector(taxOffice);
+        token.setWithholdingRates(rates);
+        vm.stopPrank();
+        vm.startPrank(registrar);
+        identity.setTaxCategory(alice, 1);
+        identity.setTaxCategory(bob, 2);
+        identity.setTaxCategory(carol, 6);
+        vm.stopPrank(); // dave stays unassessed (category 0)
     }
 
     function invariant_BalancesAddUpToSupply() public view {
@@ -163,13 +176,19 @@ contract AssetTokenInvariantTest is BaseTest {
     }
 
     function invariant_IncomeIsFullyBacked() public view {
-        uint256 held = usdc.balanceOf(address(token));
+        uint256 held = cash.balanceOf(address(token));
         assertEq(held, token.totalIncomeDeposited() - token.totalIncomeClaimed());
         uint256 owed;
         for (uint256 i = 0; i < actors.length; ++i) {
             owed += token.claimableIncome(actors[i]);
         }
         assertLe(owed, held);
+    }
+
+    function invariant_TaxWithheldReachesCollector() public view {
+        assertEq(cash.balanceOf(taxOffice), token.totalTaxWithheld());
+        // At most the highest rate (30% here) of what was paid out.
+        assertLe(token.totalTaxWithheld() * 10_000, token.totalIncomeClaimed() * 3000);
     }
 
     function invariant_OnlyVerifiedWalletsHoldShares() public view {

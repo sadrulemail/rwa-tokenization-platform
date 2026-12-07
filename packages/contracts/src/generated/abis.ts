@@ -60,6 +60,32 @@ export const assetTokenAbi = [
   },
   {
     "type": "function",
+    "name": "MAX_WITHHOLDING_BPS",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "TAX_CATEGORIES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "VALUATOR_ROLE",
     "inputs": [],
     "outputs": [
@@ -184,6 +210,11 @@ export const assetTokenAbi = [
     "outputs": [
       {
         "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "tax",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -496,6 +527,16 @@ export const assetTokenAbi = [
             "name": "distributor",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "taxCollector",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "withholdingBps",
+            "type": "uint16[8]",
+            "internalType": "uint16[8]"
           }
         ]
       }
@@ -638,6 +679,35 @@ export const assetTokenAbi = [
   },
   {
     "type": "function",
+    "name": "previewClaim",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "gross",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "tax",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "net",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "recoverWallet",
     "inputs": [
       {
@@ -767,6 +837,32 @@ export const assetTokenAbi = [
   },
   {
     "type": "function",
+    "name": "setTaxCollector",
+    "inputs": [
+      {
+        "name": "collector",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setWithholdingRates",
+    "inputs": [
+      {
+        "name": "rates",
+        "type": "uint16[8]",
+        "internalType": "uint16[8]"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "settlementToken",
     "inputs": [],
     "outputs": [
@@ -812,6 +908,19 @@ export const assetTokenAbi = [
   },
   {
     "type": "function",
+    "name": "taxCollector",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "totalIncomeClaimed",
     "inputs": [],
     "outputs": [
@@ -839,6 +948,19 @@ export const assetTokenAbi = [
   {
     "type": "function",
     "name": "totalSupply",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "totalTaxWithheld",
     "inputs": [],
     "outputs": [
       {
@@ -1006,6 +1128,38 @@ export const assetTokenAbi = [
     "stateMutability": "view"
   },
   {
+    "type": "function",
+    "name": "withholdingRateOf",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "withholdingRates",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16[8]",
+        "internalType": "uint16[8]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
     "type": "event",
     "name": "AddressFrozen",
     "inputs": [
@@ -1124,6 +1278,12 @@ export const assetTokenAbi = [
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "tax",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1328,6 +1488,19 @@ export const assetTokenAbi = [
   },
   {
     "type": "event",
+    "name": "TaxCollectorUpdated",
+    "inputs": [
+      {
+        "name": "collector",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Transfer",
     "inputs": [
       {
@@ -1422,6 +1595,19 @@ export const assetTokenAbi = [
         "type": "address",
         "indexed": true,
         "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "WithholdingRatesUpdated",
+    "inputs": [
+      {
+        "name": "rates",
+        "type": "uint16[8]",
+        "indexed": false,
+        "internalType": "uint16[8]"
       }
     ],
     "anonymous": false
@@ -1660,12 +1846,33 @@ export const assetTokenAbi = [
   },
   {
     "type": "error",
+    "name": "TaxCollectorNotSet",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "TransferRejected",
     "inputs": [
       {
         "name": "code",
         "type": "uint8",
         "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "WithholdingTooHigh",
+    "inputs": [
+      {
+        "name": "category",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "bps",
+        "type": "uint16",
+        "internalType": "uint16"
       }
     ]
   },
@@ -3584,6 +3791,32 @@ export const assetFactoryAbi = [
   },
   {
     "type": "function",
+    "name": "defaultTaxCollector",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "defaultWithholdingRates",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint16[8]",
+        "internalType": "uint16[8]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "getRoleAdmin",
     "inputs": [
       {
@@ -3787,6 +4020,24 @@ export const assetFactoryAbi = [
             "internalType": "address"
           }
         ]
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setTaxDefaults",
+    "inputs": [
+      {
+        "name": "taxCollector",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "withholdingBps",
+        "type": "uint16[8]",
+        "internalType": "uint16[8]"
       }
     ],
     "outputs": [],
@@ -4006,6 +4257,25 @@ export const assetFactoryAbi = [
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "TaxDefaultsUpdated",
+    "inputs": [
+      {
+        "name": "taxCollector",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "withholdingBps",
+        "type": "uint16[8]",
+        "indexed": false,
+        "internalType": "uint16[8]"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "AccessControlBadConfirmation",
     "inputs": []
@@ -4049,6 +4319,27 @@ export const assetFactoryAbi = [
   },
   {
     "type": "error",
+    "name": "TaxCollectorNotSet",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "WithholdingTooHigh",
+    "inputs": [
+      {
+        "name": "category",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "bps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "ZeroAddress",
     "inputs": []
   }
@@ -4075,6 +4366,19 @@ export const identityRegistryAbi = [
         "name": "",
         "type": "bytes32",
         "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "MAX_TAX_CATEGORY",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -4318,6 +4622,24 @@ export const identityRegistryAbi = [
   },
   {
     "type": "function",
+    "name": "setTaxCategory",
+    "inputs": [
+      {
+        "name": "wallet",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "category",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "supportsInterface",
     "inputs": [
       {
@@ -4331,6 +4653,25 @@ export const identityRegistryAbi = [
         "name": "",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "taxCategoryOf",
+    "inputs": [
+      {
+        "name": "wallet",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ],
     "stateMutability": "view"
@@ -4514,6 +4855,25 @@ export const identityRegistryAbi = [
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "TaxCategorySet",
+    "inputs": [
+      {
+        "name": "wallet",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "category",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "uint8"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "AccessControlBadConfirmation",
     "inputs": []
@@ -4564,6 +4924,17 @@ export const identityRegistryAbi = [
         "name": "expiresAt",
         "type": "uint64",
         "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "InvalidTaxCategory",
+    "inputs": [
+      {
+        "name": "category",
+        "type": "uint8",
+        "internalType": "uint8"
       }
     ]
   },
@@ -5392,7 +5763,7 @@ export const issuanceDeskAbi = [
   }
 ] as const;
 
-export const mockUSDCAbi = [
+export const mockStablecoinAbi = [
   {
     "type": "constructor",
     "inputs": [
@@ -5400,6 +5771,16 @@ export const mockUSDCAbi = [
         "name": "admin",
         "type": "address",
         "internalType": "address"
+      },
+      {
+        "name": "name_",
+        "type": "string",
+        "internalType": "string"
+      },
+      {
+        "name": "symbol_",
+        "type": "string",
+        "internalType": "string"
       }
     ],
     "stateMutability": "nonpayable"

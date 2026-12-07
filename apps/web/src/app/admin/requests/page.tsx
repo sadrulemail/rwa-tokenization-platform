@@ -8,7 +8,7 @@ import { useAccount } from "wagmi";
 import { AddressTag, Badge, Button, Card, Empty, Input, Notice, PageHeader, Skeleton, Table, Tabs, Td, TxLink } from "@/components/ui";
 import type { DeskRequest } from "@/lib/api";
 import { CHAIN_ID } from "@/lib/env";
-import { formatDate, formatShares, formatUsd, payoutFor, sharesFor } from "@/lib/format";
+import { formatDate, formatShares, formatTaka, payoutFor, sharesFor } from "@/lib/format";
 import { useRequests } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { useTx } from "@/lib/tx";
@@ -65,9 +65,9 @@ export default function RequestsPage() {
                 <Td>
                   <AddressTag address={r.account} />
                 </Td>
-                <Td className="tabular-nums">{r.kind === 0 ? formatUsd(r.amount) : `${formatShares(r.amount)} sh`}</Td>
+                <Td className="tabular-nums">{r.kind === 0 ? formatTaka(r.amount) : `${formatShares(r.amount)} sh`}</Td>
                 <Td className="tabular-nums">
-                  {r.settled ? (r.kind === 1 ? formatUsd(r.settled) : `${formatShares(r.settled)} sh`) : "—"}
+                  {r.settled ? (r.kind === 1 ? formatTaka(r.settled) : `${formatShares(r.settled)} sh`) : "—"}
                 </Td>
                 <Td>
                   <Badge tone={STATUS_TONE[r.status]}>{REQUEST_STATUSES[r.status]}</Badge>
@@ -94,9 +94,9 @@ function PendingRow({ r, canDecide }: { r: DeskRequest; canDecide: boolean }) {
   const ownRequest = r.requestedBy === address?.toLowerCase();
   const preview =
     r.kind === 0
-      ? `${formatShares(sharesFor(BigInt(r.amount), nav))} ${r.symbol} at ${formatUsd(nav)}`
+      ? `${formatShares(sharesFor(BigInt(r.amount), nav))} ${r.symbol} at ${formatTaka(nav)}`
       : r.kind === 1
-        ? `${formatUsd(payoutFor(BigInt(r.amount), nav))} payout from treasury`
+        ? `${formatTaka(payoutFor(BigInt(r.amount), nav))} payout from treasury`
         : `${formatShares(r.amount)} ${r.symbol} minted`;
 
   const approve = () =>
@@ -122,7 +122,7 @@ function PendingRow({ r, canDecide }: { r: DeskRequest; canDecide: boolean }) {
           <span className="text-xs text-slate-400">{formatDate(r.createdAt, true)}</span>
         </div>
         <p className="text-sm text-slate-700">
-          <AddressTag address={r.account} /> · {r.kind === 0 ? formatUsd(r.amount) : `${formatShares(r.amount)} ${r.symbol}`}
+          <AddressTag address={r.account} /> · {r.kind === 0 ? formatTaka(r.amount) : `${formatShares(r.amount)} ${r.symbol}`}
           {r.kind === 2 && (
             <>
               {" "}
@@ -133,7 +133,7 @@ function PendingRow({ r, canDecide }: { r: DeskRequest; canDecide: boolean }) {
         <p className="text-sm text-slate-500">
           If approved now: {preview}
           {r.minimumOut !== "0" && (
-            <> · limit {r.kind === 0 ? `${formatShares(r.minimumOut)} sh minimum` : `${formatUsd(r.minimumOut)} minimum`}</>
+            <> · limit {r.kind === 0 ? `${formatShares(r.minimumOut)} sh minimum` : `${formatTaka(r.minimumOut)} minimum`}</>
           )}
         </p>
       </div>

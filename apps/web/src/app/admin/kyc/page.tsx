@@ -1,6 +1,6 @@
 "use client";
 
-import { INVESTOR_TIERS } from "@rwa/contracts";
+import { formatBdMobile, INVESTOR_TIERS, TAX_CATEGORIES, taxCategoryFor } from "@rwa/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, CircleAlert, XCircle } from "lucide-react";
 import { useState } from "react";
@@ -22,7 +22,10 @@ const SOURCE_LABEL: Record<string, string> = {
   SAVINGS: "Savings",
   INHERITANCE: "Inheritance or gift",
   INSTITUTIONAL_CAPITAL: "Institutional capital",
+  REMITTANCE: "Remittance from abroad",
 };
+const RESIDENCY_LABEL = { RESIDENT: "Resident", NRB: "Non-resident Bangladeshi", FOREIGN: "Foreign national" } as const;
+const INSTITUTIONAL = 3;
 
 export default function KycReviewPage() {
   const [filter, setFilter] = useState<Filter>("SUBMITTED");
@@ -100,11 +103,25 @@ function ApplicationDetail({ id }: { id: string }) {
         action={<Badge tone={STATUS_TONE[a.status]}>{a.status.toLowerCase()}</Badge>}
       />
       <div className="grid gap-x-6 gap-y-3 p-5 text-sm sm:grid-cols-2">
-        <Item label="E-mail" value={a.email} />
-        <Item label="Date of birth" value={a.dateOfBirth ?? "—"} />
+        <Item label="Residency" value={RESIDENCY_LABEL[a.residency] ?? a.residency} />
         <Item label="Country" value={`${a.country.name} (${a.country.alpha2})`} />
-        <Item label="Address" value={a.addressLine ?? "—"} />
+        {(a.fatherName || a.motherName) && (
+          <Item label="Father / mother" value={`${a.fatherName ?? "—"} / ${a.motherName ?? "—"}`} />
+        )}
+        <Item label="Date of birth" value={a.dateOfBirth ?? "—"} />
         <Item label="Document" value={`${a.documentType.replace("_", " ").toLowerCase()} ${a.documentNumber}`} />
+        <Item label="Occupation" value={a.occupation ?? "—"} />
+        <Item label="E-mail" value={a.email} />
+        <Item label="Mobile" value={a.mobile ? (a.mobile.startsWith("+880") ? formatBdMobile(a.mobile) : a.mobile) : "—"} />
+        <Item label="Present address" value={a.addressLine ?? "—"} />
+        <Item label="Division / district" value={a.division ? `${a.division} / ${a.district ?? "—"}` : "—"} />
+        {a.permanentAddress && <Item label="Permanent address" value={a.permanentAddress} />}
+        <Item label="e-TIN" value={a.tin ? `${a.tin}${a.returnFiled ? " · return filed (PSR)" : " · no proof of return"}` : "None given"} />
+        <Item label="BO account" value={a.boAccount ?? "—"} />
+        <Item label="PEP declaration" value={a.pepDeclared ? "Declared PEP or close associate" : "Not a PEP"} />
+        {!!a.nominees.length && (
+          <Item label="Nominees" value={a.nominees.map((n) => `${n.name} (${n.relationship}, ${n.sharePct}%)`).join("; ")} />
+        )}
         <Item label="Source of funds" value={SOURCE_LABEL[a.sourceOfFunds] ?? a.sourceOfFunds} />
         <Item label="Requested category" value={INVESTOR_TIERS[a.requestedTier] ?? ""} />
         <Item label="Submitted" value={formatDate(new Date(a.submittedAt), true)} />
@@ -153,6 +170,9 @@ function ApplicationDetail({ id }: { id: string }) {
               {INVESTOR_TIERS[a.approvedTier ?? 1]} until {formatDate(new Date(a.expiresAt!))} · registry tx <TxLink hash={a.txHash} />
             </p>
           )}
+          {a.status === "APPROVED" && a.taxCategory != null && (
+            <p>Tax category: {TAX_CATEGORIES[a.taxCategory]?.label ?? a.taxCategory}</p>
+          )}
         </div>
       )}
     </Card>
@@ -166,7 +186,16 @@ function Decision({ app }: { app: KycApplication }) {
   const [tier, setTier] = useState(String(app.requestedTier));
   const [days, setDays] = useState("365");
   const [reason, setReason] = useState("");
+  // null follows the suggestion, which depends on the tier the officer approves.
+  const [category, setCategory] = useState<number | null>(null);
   const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const suggested = taxCategoryFor({
+    residency: app.residency,
+    entity: Number(tier) === INSTITUTIONAL,
+    hasTin: !!app.tin,
+    returnFiled: app.returnFiled,
+  });
+  const taxCategory = category ?? suggested;
   const needsOverride = app.screening.recommendation === "REJECT";
   const canDecide = role === "COMPLIANCE_OFFICER";
 
@@ -175,7 +204,7 @@ function Decision({ app }: { app: KycApplication }) {
     try {
       const body =
         kind === "approve"
-          ? { tier: Number(tier), validityDays: Number(days), ...(needsOverride ? { overrideReason: reason } : {}) }
+          ? { tier: Number(tier), validityDays: Number(days), taxCategory, ...(needsOverride ? { overrideReason: reason } : {}) }
           : { reason };
       await apiFetch(`/compliance/applications/${app.id}/${kind}`, { method: "POST", token, body });
       toast.push({
@@ -213,6 +242,21 @@ function Decision({ app }: { app: KycApplication }) {
         <Field label="KYC valid for (days)">
           <Input type="number" min={30} max={1095} value={days} onChange={(e) => setDays(e.target.value)} disabled={!canDecide} />
         </Field>
+        <div className="sm:col-span-2">
+          <Field
+            label="Withholding-tax category"
+            hint={`Suggested from residency, investor type, e-TIN and proof of return: ${TAX_CATEGORIES[suggested]?.label}. Written to the identity registry on approval.`}
+          >
+            <Select value={taxCategory} onChange={(e) => setCategory(Number(e.target.value))} disabled={!canDecide}>
+              {TAX_CATEGORIES.filter((c) => c.id !== 0).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                  {c.id === suggested ? " (suggested)" : ""}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
       </div>
       <Field label={needsOverride ? "Override or rejection reason" : "Rejection reason"} hint="Shown to the investor when you reject.">
         <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} disabled={!canDecide} />

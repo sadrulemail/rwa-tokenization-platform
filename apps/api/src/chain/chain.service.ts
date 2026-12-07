@@ -80,6 +80,32 @@ export class ChainService {
     return hash;
   }
 
+  /**
+   * Writes the investor's withholding-tax category to the identity registry. Every asset token
+   * reads it when the investor claims income. The wallet must be registered first.
+   */
+  async setTaxCategory(wallet: Address, category: number): Promise<Hex> {
+    const hash = await this.registrar.writeContract({
+      address: this.deployment.identityRegistry,
+      abi: identityRegistryAbi,
+      functionName: "setTaxCategory",
+      args: [wallet, category],
+      account: this.registrar.account!,
+      chain: this.chain,
+    });
+    await this.waitFor(hash);
+    return hash;
+  }
+
+  async taxCategoryOf(wallet: Address): Promise<number> {
+    return this.publicClient.readContract({
+      address: this.deployment.identityRegistry,
+      abi: identityRegistryAbi,
+      functionName: "taxCategoryOf",
+      args: [wallet],
+    });
+  }
+
   async revokeInvestor(wallet: Address): Promise<Hex> {
     const hash = await this.registrar.writeContract({
       address: this.deployment.identityRegistry,

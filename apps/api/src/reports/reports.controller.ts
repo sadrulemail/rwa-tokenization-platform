@@ -9,6 +9,7 @@ import {
   SHARE_DECIMALS,
   type AppRole,
   countryByNumeric,
+  taxCategoryLabel,
 } from "@rwa/contracts";
 import { Type } from "class-transformer";
 import { IsIn, IsOptional, Matches } from "class-validator";
@@ -25,6 +26,7 @@ import { MarketService } from "../market/market.service";
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const REGISTER_STAFF: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "TREASURY"];
 const COMPLIANCE_STAFF: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER"];
+const TAX_STAFF: AppRole[] = ["ADMIN", "COMPLIANCE_OFFICER", "TREASURY"];
 const ZERO = "0x0000000000000000000000000000000000000000";
 
 class WindowQuery {
@@ -32,12 +34,12 @@ class WindowQuery {
   @Matches(ADDRESS)
   token?: string;
 
-  /** First day (UTC), "YYYY-MM-DD". */
+  /** First day (Dhaka), "YYYY-MM-DD". */
   @IsOptional()
   @Matches(DAY_PATTERN)
   from?: string;
 
-  /** Last day (UTC), inclusive. */
+  /** Last day (Dhaka), inclusive. */
   @IsOptional()
   @Matches(DAY_PATTERN)
   to?: string;
@@ -70,8 +72,8 @@ class AuditReportQuery {
 }
 
 /**
- * CSV exports for fund administration, compliance and auditors. Amounts are decimal (USDC with
- * 6 places, shares with up to 18), times are ISO 8601 UTC. Every export is written to the audit trail.
+ * CSV exports for fund administration, compliance and auditors. Amounts are decimal (taka with
+ * 6 places, shares with up to 18), times are ISO 8601 in Dhaka time (+06:00). Every export is written to the audit trail.
  */
 @ApiTags("Reports")
 @Controller("reports")
@@ -116,13 +118,13 @@ export class ReportsController {
       "Shares",
       "Ownership %",
       "Locked shares",
-      "Value at NAV (USDC)",
-      "Income claimed (USDC)",
+      "Value at NAV (BDT)",
+      "Income claimed (BDT)",
       "Country",
       "Investor category",
-      "KYC expires (UTC)",
+      "KYC expires (Dhaka)",
       "Status",
-      "First acquired (UTC)",
+      "First acquired (Dhaka)",
     ];
     return this.send(res, user, "cap-table", `cap table of ${asset.symbol} (NAV ${units(nav, SETTLEMENT_DECIMALS)}, ${ASSET_STATUSES[Number(asset.status)]})`, headers, rows, { token: q.token }, asset.symbol);
   }
@@ -138,7 +140,7 @@ export class ReportsController {
       user,
       "share-register",
       "share register movements",
-      ["Date (UTC)", "Asset", "Type", "From", "To", "Shares", "Block", "Transaction"],
+      ["Date (Dhaka)", "Asset", "Type", "From", "To", "Shares", "Block", "Transaction"],
       rows.map((r) => [
         isoTime(r.timestamp),
         r.symbol,
@@ -163,7 +165,7 @@ export class ReportsController {
       user,
       "distributions",
       "income distributions",
-      ["Date (UTC)", "Asset", "Distribution", "Amount (USDC)", "Shares in issue", "Per share (USDC)", "Statement hash", "Transaction"],
+      ["Date (Dhaka)", "Asset", "Distribution", "Amount (BDT)", "Shares in issue", "Per share (BDT)", "Statement hash", "Transaction"],
       rows.map((r) => [
         isoTime(r.timestamp),
         r.symbol,
@@ -203,8 +205,8 @@ export class ReportsController {
         "Settled unit",
         "Reason",
         "Decided by",
-        "Created (UTC)",
-        "Decided (UTC)",
+        "Created (Dhaka)",
+        "Decided (Dhaka)",
         "Request transaction",
         "Decision transaction",
       ],
@@ -219,16 +221,68 @@ export class ReportsController {
           r.account,
           r.requestedBy,
           subscription ? units(r.amount, SETTLEMENT_DECIMALS) : units(r.amount, SHARE_DECIMALS),
-          subscription ? "USDC" : "shares",
+          subscription ? "BDT" : "shares",
           subscription ? units(r.minimumOut, SHARE_DECIMALS) : units(r.minimumOut, SETTLEMENT_DECIMALS),
           r.settled === null ? "" : redemption ? units(r.settled, SETTLEMENT_DECIMALS) : units(r.settled, SHARE_DECIMALS),
-          r.settled === null ? "" : redemption ? "USDC" : "shares",
+          r.settled === null ? "" : redemption ? "BDT" : "shares",
           r.reason,
           r.decidedBy,
           isoTime(r.createdAt),
           isoTime(r.decidedAt),
           r.createdTx,
           r.decidedTx,
+        ];
+      }),
+      q,
+    );
+  }
+
+  /**
+   * Withholding register: every income payment with the gross amount, the tax deducted at source,
+   * the rate and the investor's tax category at the time. The basis for paying the tax over to the
+   * government and for the withholding return. Names and e-TINs only for compliance staff.
+   */
+  @Get("withholding")
+  @Roles(...TAX_STAFF)
+  async withholding(@CurrentUser() user: SessionUser, @Query() q: WindowQuery, @Res({ passthrough: true }) res: Response) {
+    const [rows, names] = await Promise.all([
+      this.market.withholdingReport({ token: q.token, ...window(q.from, q.to) }),
+      this.investorTaxIds(user),
+    ]);
+    return this.send(
+      res,
+      user,
+      "withholding-register",
+      "withholding tax register",
+      [
+        "Date (Dhaka)",
+        "Asset",
+        "Investor wallet",
+        "Investor",
+        "e-TIN",
+        "Tax category",
+        "Gross income (BDT)",
+        "Tax withheld (BDT)",
+        "Rate (%)",
+        "Net paid (BDT)",
+        "Transaction",
+      ],
+      rows.map((r) => {
+        const gross = BigInt(r.amount);
+        const tax = BigInt(r.tax);
+        const person = names?.get(r.account);
+        return [
+          isoTime(r.timestamp),
+          r.symbol,
+          r.account,
+          person?.name ?? "",
+          person?.tin ?? "",
+          taxCategoryLabel(r.taxCategory),
+          units(r.amount, SETTLEMENT_DECIMALS),
+          units(r.tax, SETTLEMENT_DECIMALS),
+          gross ? (Number((tax * 1_000_000n) / gross) / 10_000).toFixed(2) : "0.00",
+          units((gross - tax).toString(), SETTLEMENT_DECIMALS),
+          r.txHash,
         ];
       }),
       q,
@@ -249,23 +303,34 @@ export class ReportsController {
         "Wallet",
         "Investor",
         "E-mail",
+        "Mobile",
         "Country",
+        "Residency",
+        "District",
         "Category",
+        "e-TIN on file",
+        "Tax category",
         "KYC status",
-        "KYC expires (UTC)",
+        "KYC expires (Dhaka)",
         "Days to expiry",
-        "Registered (UTC)",
+        "Registered (Dhaka)",
         "Positions",
-        "Holdings at NAV (USDC)",
-        "Income claimed (USDC)",
+        "Holdings at NAV (BDT)",
+        "Income claimed (BDT)",
+        "Tax withheld (BDT)",
         "Approved by",
       ],
       register.map((r) => [
         r.wallet,
         r.fullName,
         r.email,
+        r.mobile,
         r.country.name ?? r.country.numeric,
+        r.residency,
+        r.district,
         INVESTOR_TIERS[r.tier] ?? r.tier,
+        r.hasTin ? "Yes" : "No",
+        taxCategoryLabel(r.taxCategory),
         r.kycStatus,
         isoTime(r.expiresAt),
         r.daysToExpiry,
@@ -273,6 +338,7 @@ export class ReportsController {
         r.positions,
         units(r.value, SETTLEMENT_DECIMALS),
         units(r.incomeClaimed, SETTLEMENT_DECIMALS),
+        units(r.taxWithheld, SETTLEMENT_DECIMALS),
         r.approvedBy,
       ]),
       {},
@@ -289,7 +355,7 @@ export class ReportsController {
       user,
       "audit-trail",
       "audit trail",
-      ["Entry", "Time (UTC)", "Actor", "Role", "Action", "Entity", "Entity id", "Summary", "Transaction", "Previous hash", "Hash"],
+      ["Entry", "Time (Dhaka)", "Actor", "Role", "Action", "Entity", "Entity id", "Summary", "Transaction", "Previous hash", "Hash"],
       entries.map((e) => [
         e.id,
         e.occurredAt.toISOString(),
@@ -312,6 +378,12 @@ export class ReportsController {
     if (!COMPLIANCE_STAFF.includes(user.role)) return null;
     const register = await this.kyc.register(await this.market.investorPositions(), { maskContact: true });
     return new Map(register.filter((r) => r.fullName).map((r) => [r.wallet, r.fullName!]));
+  }
+
+  /** Names and e-TINs from KYC files for compliance staff; null for treasury, who see wallets only. */
+  private async investorTaxIds(user: SessionUser) {
+    if (!COMPLIANCE_STAFF.includes(user.role)) return null;
+    return this.kyc.taxIds();
   }
 
   /** Records the export in the audit trail, then returns the CSV as a download. */

@@ -24,6 +24,9 @@ export type AppConfig = {
   kycNoticeDays: number;
   /** Serve the OpenAPI reference at /docs. */
   apiDocs: boolean;
+  /** Legal name and e-TIN of the operator, printed on tax deduction certificates as the payer. */
+  operatorName: string;
+  operatorTin: string;
 };
 
 /**
@@ -71,5 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     kycValidityDays: Number(value("KYC_VALIDITY_DAYS", () => "365")),
     kycNoticeDays: Number(env.KYC_RENEWAL_NOTICE_DAYS?.trim() || 30),
     apiDocs: (env.API_DOCS?.trim() || (production ? "false" : "true")) === "true",
+    operatorName: env.OPERATOR_NAME?.trim() || "RWA Tokenization Platform",
+    operatorTin: env.OPERATOR_TIN?.trim() || "",
   };
 }

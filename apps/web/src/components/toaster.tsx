@@ -3,6 +3,8 @@
 import { CheckCircle2, Info, TriangleAlert, X, XCircle } from "lucide-react";
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 
+import { translate } from "@/lib/i18n";
+
 type Tone = "success" | "error" | "warning" | "info";
 type Toast = { id: number; tone: Tone; title: string; body?: string };
 
@@ -46,7 +48,7 @@ export function Toaster({ children }: { children: ReactNode }) {
                 <p className="text-sm font-semibold">{t.title}</p>
                 {t.body && <p className="mt-0.5 break-words text-sm opacity-80">{t.body}</p>}
               </div>
-              <button onClick={() => dismiss(t.id)} className="opacity-60 hover:opacity-100" aria-label="Dismiss">
+              <button onClick={() => dismiss(t.id)} className="opacity-60 hover:opacity-100" aria-label={translate("common.dismiss")}>
                 <X className="h-4 w-4" />
               </button>
             </div>

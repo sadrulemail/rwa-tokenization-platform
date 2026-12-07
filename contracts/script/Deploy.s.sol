@@ -9,7 +9,7 @@ import {AssetRegistry} from "../src/AssetRegistry.sol";
 import {AssetToken} from "../src/AssetToken.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {IssuanceDesk} from "../src/IssuanceDesk.sol";
-import {MockUSDC} from "../src/MockUSDC.sol";
+import {MockStablecoin} from "../src/MockStablecoin.sol";
 
 /// @notice Deploys the platform, wires every role and writes deployments/<chainId>.json.
 ///
@@ -21,7 +21,10 @@ import {MockUSDC} from "../src/MockUSDC.sol";
 ///   VALUATOR_ADDRESS       publishes NAV updates
 ///   TREASURY_ADDRESS       receives subscriptions, funds redemptions and income, holds deeds
 ///   REGISTRAR_ADDRESS      KYC service wallet that writes the identity registry
-///   SETTLEMENT_TOKEN       existing stablecoin; when unset a MockUSDC is deployed
+///   SETTLEMENT_TOKEN       existing settlement token (6 decimals); when unset a MockStablecoin is deployed
+///   SETTLEMENT_NAME        name of the deployed MockStablecoin (default "Taka Settlement Token")
+///   SETTLEMENT_SYMBOL      its symbol (default "BDTT"); one token is one taka
+///   TAX_COLLECTOR_ADDRESS  receives tax withheld from income (default: treasury)
 contract Deploy is Script {
     struct Accounts {
         address admin;
@@ -59,9 +62,13 @@ contract Deploy is Script {
 
         vm.startBroadcast(deployerKey);
         if (d.settlementToken == address(0)) {
-            MockUSDC usdc = new MockUSDC(deployer);
-            if (a.treasury != deployer) usdc.grantRole(usdc.MINTER_ROLE(), a.treasury);
-            d.settlementToken = address(usdc);
+            MockStablecoin cash = new MockStablecoin(
+                deployer,
+                vm.envOr("SETTLEMENT_NAME", string("Taka Settlement Token")),
+                vm.envOr("SETTLEMENT_SYMBOL", string("BDTT"))
+            );
+            if (a.treasury != deployer) cash.grantRole(cash.MINTER_ROLE(), a.treasury);
+            d.settlementToken = address(cash);
         }
 
         IdentityRegistry identity = new IdentityRegistry(deployer);
@@ -86,6 +93,10 @@ contract Deploy is Script {
                 custodian: a.treasury
             })
         );
+
+        // New assets withhold nothing until the admin sets rates; tax goes to the treasury by default.
+        uint16[8] memory noWithholding;
+        factory.setTaxDefaults(vm.envOr("TAX_COLLECTOR_ADDRESS", a.treasury), noWithholding);
 
         identity.grantRole(identity.REGISTRAR_ROLE(), a.registrar);
         registry.grantRole(registry.REGISTRAR_ROLE(), address(factory));

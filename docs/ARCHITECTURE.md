@@ -40,17 +40,23 @@ sequenceDiagram
   participant API
   participant O as Compliance officer
   participant R as IdentityRegistry
-  I->>API: POST /kyc/applications (name, DOB, address, document, tier)
-  API->>API: encrypt PII (AES-256-GCM), keyed fingerprint of the document
-  API->>API: screening: sanctions list, jurisdiction, PEP, age, document, duplicates
+  I->>API: POST /kyc/applications (identity, NID or passport, contact, e-TIN, BO, nominees, tier)
+  API->>API: encrypt PII (AES-256-GCM), keyed fingerprints of the document and e-TIN
+  API->>API: screening: sanctions, jurisdiction, PEP, age, document, duplicates, mobile, e-TIN
   API->>API: audit KYC_SUBMITTED
-  O->>API: POST /compliance/applications/:id/approve {tier, validityDays}
+  O->>API: POST /compliance/applications/:id/approve {tier, validityDays, taxCategory?}
   API->>R: registerInvestor(wallet, country, tier, expiry) from the registrar wallet
-  API->>API: audit KYC_APPROVED with tx hash
+  API->>R: setTaxCategory(wallet, category) when it differs
+  API->>API: audit KYC_APPROVED with tx hash and tax category
 ```
 
 A REJECT recommendation can only be approved with a written override reason, which is kept in the audit
 log. Revocation removes the wallet from the registry; the token then refuses transfers to and from it.
+
+Profile rules that span fields are checked on top of the DTO validation (`KycService.checkProfile`): a
+resident gives Bangladesh as the country and a Bangladesh mobile number, division and district; a foreign
+national gives a passport; NIDs have 10, 13 or 17 digits; Bangladeshi individuals give their parents' names;
+nominee shares add up to 100%; a PSR needs an e-TIN. Bengali digits are converted before validation.
 
 ## Subscription (forward pricing)
 
@@ -92,8 +98,14 @@ sequenceDiagram
 deposit:  incomePerShare += amount × 1e36 / totalSupply
 accrue:   owed[a] += balance[a] × (incomePerShare − paid[a]) / 1e36 ; paid[a] = incomePerShare
           (runs for sender and receiver before every balance change)
-claim:    pay owed[a] in stablecoin
+claim:    gross = owed[a]; tax = gross × rate[taxCategory(a)] / 10,000
+          pay gross − tax to a and tax to the tax collector, in one transaction
 ```
+
+The tax category lives in the identity registry (`taxCategoryOf`), so one change by the compliance officer
+applies to every asset. Each asset token keeps eight rates in basis points (categories 0 to 7) and a tax
+collector, set by the admin; the factory hands new assets its defaults. The rate in force at the claim
+applies, which is how a withholding agent deducts tax when it pays.
 
 ## KYC renewal
 
@@ -123,16 +135,22 @@ opening shares   = Σ transfers in − out before `from`
 movements        = mints (subscription | allocation), burns (redemption), transfers in/out, within the period
 cash             = desk request settled in the same transaction: payment for a subscription, payout for a redemption
 income earned    = Σ distributions in the period: balance before the deposit × ⌊amount × 1e36 / supply⌋ / 1e36
-income received  = Σ claims in the period
+income received  = Σ claims in the period (gross), with the tax withheld and the net beside it
 values           = shares × NAV in force at the start and end of the period (latest valuation at or before)
 ```
 
 Ordering uses block number and log index, so a balance "before a distribution" is exact even within a day.
-The arithmetic is a pure function (`apps/api/src/statements/statement.ts`) covered by unit tests.
+The arithmetic is a pure function (`apps/api/src/statements/statement.ts`) covered by unit tests. Periods
+are calendar days in Dhaka time (UTC+06:00): a statement "to 30 June" includes the evening of 30 June.
+
+A tax deduction certificate (`apps/api/src/statements/tax-certificate.ts`) groups the investor's claims in
+an income year (1 July to 30 June) by asset, with gross, tax, net and the rate (tax ÷ gross, rounded to a
+basis point); the payer is `OPERATOR_NAME` with `OPERATOR_TIN`, the investor's e-TIN and residency come
+from the latest approved KYC file.
 
 Reports are CSV files streamed from the same read models. Amounts are written as decimals, times as ISO 8601
-UTC, text that a spreadsheet would run as a formula is neutralised, and a UTF-8 byte-order mark keeps
-accented names intact in Excel. Each export appends a `REPORT_EXPORTED` entry to the audit log with the
+in Dhaka time (+06:00), text that a spreadsheet would run as a formula is neutralised, and a UTF-8
+byte-order mark keeps Bangla and accented names intact in Excel. Each export appends a `REPORT_EXPORTED` entry to the audit log with the
 report name, filters and row count.
 
 ## Clones instead of upgradeable proxies
@@ -149,14 +167,16 @@ the KYC source, sits behind addresses the admin can repoint (`setCompliance`, `s
 |---|---|
 | `app_user` | wallet, role, last sign-in |
 | `auth_nonce` | single-use SIWE nonces |
-| `kyc_application` | `*_enc` columns are AES-256-GCM; screening result as JSON; decision, tx hash, expiry |
+| `kyc_application` | `*_enc` columns are AES-256-GCM (name, contact, document, parents, e-TIN, BO account, nominees); residency, division, district, PSR, PEP, tax category; screening result as JSON; decision, tx hash, expiry |
 | `audit_log` | `prev_hash`, `hash`; trigger blocks UPDATE/DELETE/TRUNCATE; unique (tx_hash, action) |
-| `asset_profile` | description, highlights, documents; served as the deed's `tokenURI` JSON |
+| `asset_profile` | description, highlights, documents, Bangla text, Shariah details, property record; served as the deed's `tokenURI` JSON |
 
 ### `indexer` schema (Ponder)
 
 `asset`, `valuation`, `holding`, `share_transfer`, `distribution`, `income_claim`, `desk_request`,
 `investor`, `compliance_rules`, `activity`. Amount columns are `numeric(78,0)` and keep full precision.
+`income_claim` keeps the gross amount, the tax and the claimant's tax category at the time; `holding` and
+`asset` total the tax withheld; `investor` carries the current tax category.
 
 ## API surface
 
@@ -165,9 +185,10 @@ the KYC source, sits behind addresses the admin can repoint (`setCompliance`, `s
 | Sign-in | `GET /auth/nonce`, `POST /auth/verify`, `GET /auth/me` | public, then any |
 | Onboarding | `GET /kyc/me`, `POST /kyc/applications` | investor |
 | Compliance | `GET /compliance/applications[/:id]`, `POST …/approve`, `POST …/reject` | officer (admin reads) |
-| Investor register | `GET /compliance/investors`, `POST /compliance/investors/:wallet/renew`, `POST …/revoke` | officer (admin reads) |
-| Statements | `GET /statements`, `GET /statements/csv` | investor (own); admin, officer, treasury (any) |
+| Investor register | `GET /compliance/investors`, `POST /compliance/investors/:wallet/renew`, `POST …/revoke`, `POST …/tax-category` | officer (admin reads) |
+| Statements | `GET /statements`, `GET /statements/csv`, `GET /statements/tax-certificate` | investor (own); admin, officer, treasury (any) |
 | Reports | `GET /reports/cap-table`, `register`, `distributions`, `requests` | admin, officer, asset manager, treasury |
+| Reports (tax) | `GET /reports/withholding` | admin, officer, treasury (names and e-TINs for admin and officer) |
 | Reports (personal data) | `GET /reports/investors`, `GET /reports/audit` | admin, officer |
 | Market | `GET /market/*`, `GET /portfolio`, `GET /dashboard` | public reads; holders and dashboard for staff |
 | Audit | `GET /audit`, `GET /audit/actions`, `GET /audit/verify`, `POST /audit/onchain` | admin, officer; any signed-in user records own transactions |

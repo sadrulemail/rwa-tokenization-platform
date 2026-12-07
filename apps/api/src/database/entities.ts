@@ -1,4 +1,4 @@
-import type { AppRole } from "@rwa/contracts";
+import type { AppRole, Residency } from "@rwa/contracts";
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, PrimaryGeneratedColumn } from "typeorm";
 
 /** Every wallet that has signed in. Staff roles come from the deployment's role addresses. */
@@ -117,7 +117,60 @@ export class KycApplication {
 
   @Column({ name: "kyc_expires_at", type: "timestamptz", nullable: true })
   kycExpiresAt: Date | null;
+
+  // ---- Bangladesh profile (1.2.0) ----
+
+  @Column({ type: "varchar", length: 8 })
+  residency: Residency;
+
+  @Column({ name: "father_name_enc", type: "text", nullable: true })
+  fatherNameEnc: string | null;
+
+  @Column({ name: "mother_name_enc", type: "text", nullable: true })
+  motherNameEnc: string | null;
+
+  @Column({ name: "mobile_enc", type: "text", nullable: true })
+  mobileEnc: string | null;
+
+  @Column({ type: "varchar", length: 40, nullable: true })
+  occupation: string | null;
+
+  @Column({ name: "permanent_address_enc", type: "text", nullable: true })
+  permanentAddressEnc: string | null;
+
+  @Column({ type: "varchar", length: 24, nullable: true })
+  division: string | null;
+
+  @Column({ type: "varchar", length: 24, nullable: true })
+  district: string | null;
+
+  @Column({ name: "tin_enc", type: "text", nullable: true })
+  tinEnc: string | null;
+
+  @Column({ name: "tin_fingerprint", type: "char", length: 64, nullable: true })
+  tinFingerprint: string | null;
+
+  /** The investor declared that they submitted their latest income tax return (PSR). */
+  @Column({ name: "return_filed", type: "boolean", default: false })
+  returnFiled: boolean;
+
+  @Column({ name: "bo_account_enc", type: "text", nullable: true })
+  boAccountEnc: string | null;
+
+  /** Encrypted JSON array of Nominee. */
+  @Column({ name: "nominees_enc", type: "text", nullable: true })
+  nomineesEnc: string | null;
+
+  /** Self-declared politically exposed person, influential person, or a close associate of one. */
+  @Column({ name: "pep_declared", type: "boolean", default: false })
+  pepDeclared: boolean;
+
+  /** Withholding-tax category written to the identity registry on approval (see TAX_CATEGORIES). */
+  @Column({ name: "tax_category", type: "smallint", nullable: true })
+  taxCategory: number | null;
 }
+
+export type Nominee = { name: string; relationship: string; sharePct: number };
 
 /** Append-only, hash-chained log of every off-chain decision and audited on-chain action. */
 @Entity({ name: "audit_log" })
@@ -161,6 +214,25 @@ export class AuditLog {
 
 export type AssetDocument = { name: string; sha256: string };
 
+/** Shariah compliance of an asset: the structure and the board that certified it. */
+export type ShariahDetails = { structure: string; board: string; certificateRef: string | null };
+
+/** Land and building record of a property in Bangladesh. */
+export type PropertyRecord = {
+  division: string;
+  district: string;
+  upazila: string;
+  mouza: string | null;
+  khatian: string | null;
+  dag: string | null;
+  landDecimals: number | null;
+  floorAreaSqft: number | null;
+  planAuthority: string | null;
+  planApprovalRef: string | null;
+  mutationRef: string | null;
+  landTaxPaidTo: string | null; // fiscal year, "2026-27"
+};
+
 /** Off-chain description of a tokenized asset; served as the deed NFT's tokenURI metadata. */
 @Entity({ name: "asset_profile" })
 export class AssetProfile {
@@ -193,6 +265,24 @@ export class AssetProfile {
 
   @Column({ name: "distribution_frequency", type: "varchar", length: 24, nullable: true })
   distributionFrequency: string | null;
+
+  @Column({ name: "name_bn", type: "varchar", length: 160, nullable: true })
+  nameBn: string | null;
+
+  @Column({ name: "location_bn", type: "varchar", length: 200, nullable: true })
+  locationBn: string | null;
+
+  @Column({ name: "description_bn", type: "text", nullable: true })
+  descriptionBn: string | null;
+
+  @Column({ name: "highlights_bn", type: "jsonb", default: () => "'[]'::jsonb" })
+  highlightsBn: string[];
+
+  @Column({ type: "jsonb", nullable: true })
+  shariah: ShariahDetails | null;
+
+  @Column({ type: "jsonb", nullable: true })
+  property: PropertyRecord | null;
 
   @Column({ name: "created_by", type: "varchar", length: 42 })
   createdBy: string;

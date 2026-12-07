@@ -19,14 +19,19 @@ import {
 } from "recharts";
 
 import type { Distribution, MonthlyFlow, Valuation } from "@/lib/api";
-import { formatDate, formatMonth, formatUsd, toNumber, USDC } from "@/lib/format";
+import { formatDate, formatMonth, formatMonthOf, formatTaka, formatTakaAxis, toNumber, TAKA } from "@/lib/format";
+import { useI18n } from "@/lib/i18n";
 
 const axis = { fontSize: 12, fill: "#64748b" };
 
+/** A taka amount held as a JavaScript number (chart data) in the full format. */
+const taka = (v: unknown, fraction?: number) => formatTaka(BigInt(Math.round(Number(v) * 1e6)), { fraction });
+
 export function NavChart({ data }: { data: Valuation[] }) {
+  const { t } = useI18n();
   const points = data.map((v) => ({
     t: Number(v.timestamp),
-    nav: toNumber(v.navPerShare, USDC),
+    nav: toNumber(v.navPerShare, TAKA),
   }));
   if (points.length === 0) return null;
   const values = points.map((p) => p.nav);
@@ -48,7 +53,7 @@ export function NavChart({ data }: { data: Valuation[] }) {
             dataKey="t"
             type="number"
             domain={["dataMin", "dataMax"]}
-            tickFormatter={(t: number) => formatDate(t).slice(3)}
+            tickFormatter={(x: number) => formatMonthOf(x)}
             tick={axis}
             tickLine={false}
             axisLine={false}
@@ -56,15 +61,15 @@ export function NavChart({ data }: { data: Valuation[] }) {
           />
           <YAxis
             domain={[min - pad, max + pad]}
-            tickFormatter={(v: number) => `$${v.toFixed(2)}`}
+            tickFormatter={(v: number) => taka(v)}
             tick={axis}
             tickLine={false}
             axisLine={false}
-            width={64}
+            width={76}
           />
           <Tooltip
-            formatter={(v) => [`$${Number(v).toFixed(2)}`, "NAV per share"]}
-            labelFormatter={(t) => formatDate(Number(t))}
+            formatter={(v) => [taka(v), t("asset.navPerShare")]}
+            labelFormatter={(x) => formatDate(Number(x))}
             contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 13 }}
           />
           <Area type="stepAfter" dataKey="nav" stroke="#0d9488" strokeWidth={2} fill="url(#nav)" />
@@ -75,9 +80,10 @@ export function NavChart({ data }: { data: Valuation[] }) {
 }
 
 export function IncomeChart({ data }: { data: Distribution[] }) {
+  const { t } = useI18n();
   const bars = [...data]
     .reverse()
-    .map((d) => ({ t: formatDate(d.timestamp).slice(3), amount: toNumber(d.amount, USDC) }));
+    .map((d) => ({ t: formatDate(d.timestamp), amount: toNumber(d.amount, TAKA) }));
   if (bars.length === 0) return null;
   return (
     <div className="h-56 w-full">
@@ -86,14 +92,14 @@ export function IncomeChart({ data }: { data: Distribution[] }) {
           <CartesianGrid stroke="#f1f5f9" vertical={false} />
           <XAxis dataKey="t" tick={axis} tickLine={false} axisLine={false} minTickGap={20} />
           <YAxis
-            tickFormatter={(v: number) => `$${Intl.NumberFormat("en-US", { notation: "compact" }).format(v)}`}
+            tickFormatter={formatTakaAxis}
             tick={axis}
             tickLine={false}
             axisLine={false}
-            width={56}
+            width={64}
           />
           <Tooltip
-            formatter={(v) => [formatUsd(BigInt(Math.round(Number(v) * 1e6))), "Distributed"]}
+            formatter={(v) => [taka(v), t("th.amount")]}
             contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 13 }}
           />
           <Bar dataKey="amount" fill="#1e3a8a" radius={[6, 6, 0, 0]} />
@@ -110,21 +116,28 @@ export function IncomeChart({ data }: { data: Distribution[] }) {
 export function FlowsChart({ data }: { data: MonthlyFlow[] }) {
   const points = data.map((m) => ({
     month: formatMonth(m.month),
-    Subscriptions: toNumber(m.subscriptions, USDC),
-    Redemptions: toNumber(m.redemptions, USDC),
-    Income: toNumber(m.income, USDC),
+    Subscriptions: toNumber(m.subscriptions, TAKA),
+    Redemptions: toNumber(m.redemptions, TAKA),
+    Income: toNumber(m.income, TAKA),
   }));
-  const compact = (v: number) => `$${Intl.NumberFormat("en-US", { notation: "compact" }).format(v)}`;
   return (
     <div className="h-64 w-full">
       <ResponsiveContainer>
         <ComposedChart data={points} margin={{ top: 10, right: 4, left: 0, bottom: 0 }} barGap={2}>
           <CartesianGrid stroke="#f1f5f9" vertical={false} />
           <XAxis dataKey="month" tick={axis} tickLine={false} axisLine={false} minTickGap={12} />
-          <YAxis yAxisId="flows" tickFormatter={compact} tick={axis} tickLine={false} axisLine={false} width={56} />
-          <YAxis yAxisId="income" orientation="right" tickFormatter={compact} tick={{ ...axis, fill: "#1e3a8a" }} tickLine={false} axisLine={false} width={56} />
+          <YAxis yAxisId="flows" tickFormatter={formatTakaAxis} tick={axis} tickLine={false} axisLine={false} width={64} />
+          <YAxis
+            yAxisId="income"
+            orientation="right"
+            tickFormatter={formatTakaAxis}
+            tick={{ ...axis, fill: "#1e3a8a" }}
+            tickLine={false}
+            axisLine={false}
+            width={64}
+          />
           <Tooltip
-            formatter={(v, name) => [formatUsd(BigInt(Math.round(Number(v) * 1e6))), name]}
+            formatter={(v, name) => [taka(v), name]}
             contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 13 }}
           />
           <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 12, color: "#475569" }} />
@@ -151,7 +164,7 @@ export function AllocationChart({ data }: { data: { name: string; value: number 
             ))}
           </Pie>
           <Tooltip
-            formatter={(v, name) => [`$${Number(v).toLocaleString("en-US", { maximumFractionDigits: 0 })}`, name]}
+            formatter={(v, name) => [taka(v, 0), name]}
             contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 13 }}
           />
         </PieChart>

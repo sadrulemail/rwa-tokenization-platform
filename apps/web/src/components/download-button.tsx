@@ -4,6 +4,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 
 import { apiDownload } from "@/lib/api";
+import { translate } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useToast } from "./toaster";
 import { Button } from "./ui";
@@ -12,7 +13,7 @@ import { Button } from "./ui";
 export function DownloadButton({
   path,
   fileName,
-  label = "Export CSV",
+  label,
   variant = "secondary",
   disabled,
 }: {
@@ -34,12 +35,12 @@ export function DownloadButton({
       onClick={() => {
         setBusy(true);
         apiDownload(path, token, fileName)
-          .catch((error: Error) => toast.push({ tone: "error", title: "Export failed", body: error.message }))
+          .catch((error: Error) => toast.push({ tone: "error", title: translate("common.exportFailed"), body: error.message }))
           .finally(() => setBusy(false));
       }}
     >
       {!busy && <Download className="h-4 w-4" aria-hidden />}
-      {label}
+      {label ?? translate("common.exportCsv")}
     </Button>
   );
 }

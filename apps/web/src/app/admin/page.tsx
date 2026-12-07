@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import { ActivityFeed } from "@/components/activity-feed";
 import { FlowsChart } from "@/components/charts";
 import { Card, CardHeader, cx, PageHeader, Skeleton, Stat } from "@/components/ui";
-import { formatAge, formatUsd } from "@/lib/format";
+import { formatAge, formatTaka } from "@/lib/format";
 import { useAssets, useDashboard } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 
@@ -82,7 +82,7 @@ export default function AdminOverview() {
             title="Primary market and income, last 12 months"
             description={
               flowTotals
-                ? `Subscriptions ${formatUsd(flowTotals.subscriptions, { compact: true })} · redemptions ${formatUsd(flowTotals.redemptions, { compact: true })} · income ${formatUsd(flowTotals.income, { compact: true })}`
+                ? `Subscriptions ${formatTaka(flowTotals.subscriptions, { compact: true })} · redemptions ${formatTaka(flowTotals.redemptions, { compact: true })} · income ${formatTaka(flowTotals.income, { compact: true })}`
                 : undefined
             }
           />
@@ -91,7 +91,7 @@ export default function AdminOverview() {
         <Card>
           <CardHeader
             title="Assets under administration"
-            description={d ? `${formatUsd(d.summary.marketValue, { compact: true })} at NAV · ${d.summary.holderPositions} positions` : undefined}
+            description={d ? `${formatTaka(d.summary.marketValue, { compact: true })} at NAV · ${d.summary.holderPositions} positions` : undefined}
           />
           <ul className="divide-y divide-slate-100">
             {assets.data?.map((a) => (
@@ -101,10 +101,10 @@ export default function AdminOverview() {
                     {a.name}
                   </Link>
                   <p className="text-xs text-slate-500">
-                    {a.holderCount} holders · NAV {formatUsd(a.navPerShare)}
+                    {a.holderCount} holders · NAV {formatTaka(a.navPerShare)}
                   </p>
                 </div>
-                <span className="tabular-nums text-slate-700">{formatUsd(a.marketValue, { compact: true })}</span>
+                <span className="tabular-nums text-slate-700">{formatTaka(a.marketValue, { compact: true })}</span>
               </li>
             ))}
           </ul>

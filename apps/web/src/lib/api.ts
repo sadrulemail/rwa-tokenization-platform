@@ -1,4 +1,4 @@
-import type { AppRole } from "@rwa/contracts";
+import type { AppRole, Residency } from "@rwa/contracts";
 
 import { API_URL } from "./env";
 
@@ -89,6 +89,31 @@ export type Asset = {
   maxBalance: string | null;
   blockedCountries: number[] | null;
   initialNavPerShare: string | null;
+  taxWithheld: string;
+  nameBn: string | null;
+  locationBn: string | null;
+  descriptionBn: string | null;
+  highlightsBn: string[] | null;
+  shariah: ShariahDetails | null;
+  property: PropertyRecord | null;
+};
+
+export type ShariahDetails = { structure: string; board: string; certificateRef: string | null };
+
+/** Land and building record of a property in Bangladesh. */
+export type PropertyRecord = {
+  division: string;
+  district: string;
+  upazila: string;
+  mouza: string | null;
+  khatian: string | null;
+  dag: string | null;
+  landDecimals: number | null;
+  floorAreaSqft: number | null;
+  planAuthority: string | null;
+  planApprovalRef: string | null;
+  mutationRef: string | null;
+  landTaxPaidTo: string | null;
 };
 
 export type Summary = {
@@ -135,6 +160,7 @@ export type Holder = {
   locked: string;
   frozen: boolean;
   incomeClaimed: string;
+  taxWithheld: string;
   firstAcquiredAt: string | null;
   country: number | null;
   tier: number | null;
@@ -188,13 +214,15 @@ export type Portfolio = {
     locked: string;
     frozen: boolean;
     incomeClaimed: string;
+    taxWithheld: string;
     navPerShare: string;
     valuationAt: string;
     value: string;
     firstAcquiredAt: string | null;
   }[];
-  identity: { registered: boolean; country: number; tier: number; expiresAt: string } | null;
-  claims: { token: string; symbol: string; amount: string; timestamp: string; txHash: string }[];
+  identity: { registered: boolean; country: number; tier: number; taxCategory: number; expiresAt: string } | null;
+  /** `amount` is the gross income; `tax` the part deducted at source. */
+  claims: { token: string; symbol: string; amount: string; tax: string; timestamp: string; txHash: string }[];
 };
 
 export type ScreeningCheck = { name: string; result: "CLEAR" | "REVIEW" | "FAIL"; detail: string };
@@ -210,6 +238,22 @@ export type KycApplication = {
   documentType: string;
   documentNumber: string;
   country: { alpha2: string; numeric: number; name?: string };
+  residency: Residency;
+  fatherName: string | null;
+  motherName: string | null;
+  mobile: string | null;
+  occupation: string | null;
+  permanentAddress: string | null;
+  division: string | null;
+  divisionBn: string | null;
+  district: string | null;
+  tin: string | null;
+  returnFiled: boolean;
+  boAccount: string | null;
+  nominees: { name: string; relationship: string; sharePct: number }[];
+  pepDeclared: boolean;
+  taxCategory: number | null;
+  suggestedTaxCategory: number;
   requestedTier: number;
   approvedTier: number | null;
   sourceOfFunds: string;
@@ -267,6 +311,11 @@ export type RegisterEntry = {
   fullName: string | null;
   email: string | null;
   country: { numeric: number; alpha2: string | null; name: string | null };
+  residency: Residency | null;
+  district: string | null;
+  mobile: string | null;
+  hasTin: boolean;
+  taxCategory: number;
   tier: number;
   kycStatus: KycStanding;
   expiresAt: string;
@@ -275,6 +324,7 @@ export type RegisterEntry = {
   positions: number;
   value: string;
   incomeClaimed: string;
+  taxWithheld: string;
   applicationId: string | null;
   approvedBy: string | null;
 };
@@ -306,6 +356,7 @@ export type StatementPosition = {
   closingValue: string;
   incomeEarned: string;
   incomeReceived: string;
+  taxWithheld: string;
   cashInvested: string;
   cashReturned: string;
 };
@@ -315,7 +366,10 @@ export type Statement = {
   from: number;
   to: number;
   positions: StatementPosition[];
-  totals: Record<"openingValue" | "closingValue" | "incomeEarned" | "incomeReceived" | "cashInvested" | "cashReturned", string>;
+  totals: Record<
+    "openingValue" | "closingValue" | "incomeEarned" | "incomeReceived" | "taxWithheld" | "cashInvested" | "cashReturned",
+    string
+  >;
   lines: {
     timestamp: number;
     token: string;
@@ -324,9 +378,54 @@ export type Statement = {
     shares: string;
     cash: string;
     income: string;
+    /** Tax deducted at source from income received; `cash` is net of it. */
+    tax: string;
     counterparty: string | null;
     txHash: string;
   }[];
+};
+
+/** Certificate of tax deducted at source for one income year (July to June). */
+export type TaxCertificate = {
+  fiscalYear: string;
+  from: number;
+  to: number;
+  issuedOn: string;
+  payer: { name: string; tin: string | null };
+  investor: {
+    wallet: string;
+    name: string | null;
+    tin: string | null;
+    residency: Residency | null;
+    /** English country name; `countryCode` is its ISO alpha-2 code. */
+    country: string | null;
+    countryCode: string | null;
+    address: string | null;
+    taxCategory: number;
+    taxCategoryLabel: string;
+  };
+  assets: {
+    token: string;
+    name: string;
+    symbol: string;
+    assetClass: number;
+    gross: string;
+    tax: string;
+    net: string;
+    payments: { timestamp: number; gross: string; tax: string; net: string; rateBps: number; txHash: string }[];
+  }[];
+  totals: { gross: string; tax: string; net: string; payments: number };
+};
+
+/** One row of the withholding register (staff). */
+export type WithholdingRow = {
+  timestamp: string;
+  symbol: string;
+  account: string;
+  amount: string;
+  tax: string;
+  taxCategory: number;
+  txHash: string;
 };
 
 /**

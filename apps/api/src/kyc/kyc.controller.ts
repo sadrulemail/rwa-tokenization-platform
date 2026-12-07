@@ -4,7 +4,14 @@ import { IsIn, IsOptional, Matches } from "class-validator";
 
 import { CurrentUser, Roles, type SessionUser } from "../common/auth.decorators";
 import { MarketService } from "../market/market.service";
-import { ApproveKycDto, DecisionReasonDto, ListApplicationsQuery, RenewKycDto, SubmitKycDto } from "./kyc.dto";
+import {
+  ApproveKycDto,
+  DecisionReasonDto,
+  ListApplicationsQuery,
+  RenewKycDto,
+  SubmitKycDto,
+  TaxCategoryDto,
+} from "./kyc.dto";
 import { KycService } from "./kyc.service";
 
 class WalletParam {
@@ -84,6 +91,16 @@ export class ComplianceController {
   @Roles("COMPLIANCE_OFFICER")
   renew(@CurrentUser() user: SessionUser, @Param() params: WalletParam, @Body() body: RenewKycDto) {
     return this.kyc.renew(user, params.wallet, body);
+  }
+
+  /**
+   * Changes the investor's withholding-tax category on the identity registry, for example after
+   * the investor shows the proof of submission of return or a tax exemption certificate.
+   */
+  @Post("investors/:wallet/tax-category")
+  @Roles("COMPLIANCE_OFFICER")
+  setTaxCategory(@CurrentUser() user: SessionUser, @Param() params: WalletParam, @Body() body: TaxCategoryDto) {
+    return this.kyc.setTaxCategory(user, params.wallet, body);
   }
 
   @Post("investors/:wallet/revoke")

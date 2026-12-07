@@ -7,34 +7,42 @@ import { type Abi, BaseError, ContractFunctionRevertedError, type Hex, UserRejec
 import { usePublicClient, useWriteContract } from "wagmi";
 
 import { apiFetch } from "./api";
+import { translate, translateDynamic } from "./i18n";
 import { useSession } from "./session";
 import { useToast } from "@/components/toaster";
 
-const ERROR_MESSAGES: Record<string, string> = {
-  NotVerified: "This wallet is not a verified investor yet.",
-  AssetNotActive: "This asset is not open for new requests.",
-  SelfApproval: "A second person must approve a request you made.",
-  SlippageExceeded: "The NAV moved past the requested limit. Reject and ask for a new request.",
-  NothingToClaim: "There is no income to claim yet.",
-  AccountFrozen: "This wallet is frozen for the asset.",
-  InsufficientUnlocked: "Not enough free shares; part of the balance is locked.",
-  NotPending: "This request has already been decided.",
-  NoShareholders: "Nobody holds this asset yet.",
-  AccessControlUnauthorizedAccount: "Your wallet does not have the on-chain role for this action.",
-  ERC20InsufficientAllowance: "The stablecoin allowance is too low.",
-  ERC20InsufficientBalance: "Your balance is too low.",
-  EnforcedPause: "Trading in this asset is paused.",
-};
+/** Contract errors with a message in both languages ("error.<name>" in the dictionaries). */
+const KNOWN_ERRORS = new Set([
+  "NotVerified",
+  "AssetNotActive",
+  "SelfApproval",
+  "SlippageExceeded",
+  "NothingToClaim",
+  "AccountFrozen",
+  "InsufficientUnlocked",
+  "NotPending",
+  "NoShareholders",
+  "AccessControlUnauthorizedAccount",
+  "ERC20InsufficientAllowance",
+  "ERC20InsufficientBalance",
+  "EnforcedPause",
+  "WithholdingTooHigh",
+  "TaxCollectorNotSet",
+  "InvalidTaxCategory",
+]);
 
-/** Turns a viem error into one sentence for the user. */
+/** Turns a viem error into one sentence for the user, in the interface language. */
 export function readableError(error: unknown): string {
   if (error instanceof BaseError) {
-    if (error.walk((e) => e instanceof UserRejectedRequestError)) return "You cancelled the request in your wallet.";
+    if (error.walk((e) => e instanceof UserRejectedRequestError)) return translate("error.cancelled");
     const revert = error.walk((e) => e instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
       const name = revert.data?.errorName;
-      if (name === "TransferRejected") return TRANSFER_CODES[Number(revert.data?.args?.[0])] ?? "Transfer rejected";
-      if (name && ERROR_MESSAGES[name]) return ERROR_MESSAGES[name];
+      if (name === "TransferRejected") {
+        const code = Number(revert.data?.args?.[0]);
+        return translateDynamic(`transfer.${code}`, TRANSFER_CODES[code] ?? translate("error.transferRejected"));
+      }
+      if (name && KNOWN_ERRORS.has(name)) return translateDynamic(`error.${name}`, name);
       if (name) return name.replace(/([a-z])([A-Z])/g, "$1 $2");
       if (revert.reason) return revert.reason;
     }
@@ -69,17 +77,17 @@ export function useTx() {
     try {
       const hash: Hex = await writeContractAsync(params as never);
       const receipt = await client!.waitForTransactionReceipt({ hash });
-      if (receipt.status !== "success") throw new Error("The transaction reverted.");
+      if (receipt.status !== "success") throw new Error(translate("error.reverted"));
       if (audit && token) {
         await apiFetch("/audit/onchain", { method: "POST", token, body: { ...audit, txHash: hash } }).catch(() => {
-          toast.push({ tone: "warning", title: "Saved on-chain", body: "The audit entry could not be recorded." });
+          toast.push({ tone: "warning", title: translate("common.savedOnChain"), body: translate("common.auditFailed") });
         });
       }
-      toast.push({ tone: "success", title: label, body: "Confirmed on-chain." });
+      toast.push({ tone: "success", title: label, body: translate("common.confirmed") });
       setTimeout(() => void queryClient.invalidateQueries(), 1_200);
       return receipt;
     } catch (error) {
-      toast.push({ tone: "error", title: `${label} failed`, body: readableError(error) });
+      toast.push({ tone: "error", title: translate("common.failed", { label }), body: readableError(error) });
       throw error;
     } finally {
       setPending(null);

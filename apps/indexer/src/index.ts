@@ -55,16 +55,24 @@ async function upsertHolding(
   token: Address,
   account: Address,
   timestamp: bigint,
-  change: (row: { balance: bigint; locked: bigint; frozen: boolean; incomeClaimed: bigint }) => Partial<{
+  change: (row: { balance: bigint; locked: bigint; frozen: boolean; incomeClaimed: bigint; taxWithheld: bigint }) => Partial<{
     balance: bigint;
     locked: bigint;
     frozen: boolean;
     incomeClaimed: bigint;
+    taxWithheld: bigint;
   }>,
 ) {
   const key = { token: lower(token), account: lower(account) };
   const existing = await context.db.find(holding, key);
-  const base = existing ?? { balance: 0n, locked: 0n, frozen: false, incomeClaimed: 0n, firstAcquiredAt: null };
+  const base = existing ?? {
+    balance: 0n,
+    locked: 0n,
+    frozen: false,
+    incomeClaimed: 0n,
+    taxWithheld: 0n,
+    firstAcquiredAt: null,
+  };
   const next = { ...base, ...change(base) };
   const firstAcquiredAt = base.firstAcquiredAt ?? (next.balance > 0n ? timestamp : null);
   await context.db
@@ -97,7 +105,7 @@ ponder.on("IdentityRegistry:InvestorRegistered", async ({ event, context }) => {
   };
   await context.db
     .insert(investor)
-    .values({ wallet: lower(wallet), ...values, registeredAt: event.block.timestamp })
+    .values({ wallet: lower(wallet), ...values, taxCategory: 0, registeredAt: event.block.timestamp })
     .onConflictDoUpdate({ ...values, registeredAt: event.block.timestamp });
   await record(event, context, "IdentityRegistry", "InvestorRegistered", { account: wallet });
 });
@@ -108,6 +116,16 @@ ponder.on("IdentityRegistry:InvestorUpdated", async ({ event, context }) => {
     .update(investor, { wallet: lower(wallet) })
     .set({ registered: true, country, tier, expiresAt, updatedAt: event.block.timestamp });
   await record(event, context, "IdentityRegistry", "InvestorUpdated", { account: wallet });
+});
+
+ponder.on("IdentityRegistry:TaxCategorySet", async ({ event, context }) => {
+  const row = await context.db.find(investor, { wallet: lower(event.args.wallet) });
+  if (row) {
+    await context.db
+      .update(investor, { wallet: lower(event.args.wallet) })
+      .set({ taxCategory: event.args.category, updatedAt: event.block.timestamp });
+  }
+  await record(event, context, "IdentityRegistry", "TaxCategorySet", { account: event.args.wallet });
 });
 
 ponder.on("IdentityRegistry:InvestorRevoked", async ({ event, context }) => {
@@ -169,6 +187,7 @@ ponder.on("AssetFactory:AssetCreated", async ({ event, context }) => {
     valuationReportHash: reportHash,
     incomeDeposited: 0n,
     incomeClaimed: 0n,
+    taxWithheld: 0n,
     distributionCount: 0,
     paused: false,
     createdAt: event.block.timestamp,
@@ -358,20 +377,36 @@ ponder.on("AssetToken:IncomeDeposited", async ({ event, context }) => {
 
 ponder.on("AssetToken:IncomeClaimed", async ({ event, context }) => {
   const token = event.log.address;
-  const { account, amount } = event.args;
+  const { account, amount, tax } = event.args;
+  // Events are handled in chain order, so the investor row holds the category the token applied.
+  const claimant = await context.db.find(investor, { wallet: lower(account) });
   await context.db.insert(incomeClaim).values({
     id: eventId(event),
     token: lower(token),
     account: lower(account),
     amount,
+    tax,
+    taxCategory: claimant?.taxCategory ?? 0,
     timestamp: event.block.timestamp,
     txHash: event.transaction.hash,
   });
   await upsertHolding(context, token, account, event.block.timestamp, (h) => ({
     incomeClaimed: h.incomeClaimed + amount,
+    taxWithheld: h.taxWithheld + tax,
   }));
-  await updateAsset(context, token, (a) => ({ incomeClaimed: a.incomeClaimed + amount }));
+  await updateAsset(context, token, (a) => ({
+    incomeClaimed: a.incomeClaimed + amount,
+    taxWithheld: a.taxWithheld + tax,
+  }));
   await record(event, context, "AssetToken", "IncomeClaimed", { token, account });
+});
+
+ponder.on("AssetToken:WithholdingRatesUpdated", async ({ event, context }) => {
+  await record(event, context, "AssetToken", "WithholdingRatesUpdated", { token: event.log.address });
+});
+
+ponder.on("AssetToken:TaxCollectorUpdated", async ({ event, context }) => {
+  await record(event, context, "AssetToken", "TaxCollectorUpdated", { token: event.log.address });
 });
 
 ponder.on("AssetToken:AddressFrozen", async ({ event, context }) => {

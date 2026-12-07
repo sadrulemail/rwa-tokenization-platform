@@ -1,3 +1,4 @@
+import { dhakaDay, MARKET } from "@rwa/contracts";
 import { formatUnits } from "viem";
 
 export type CsvCell = string | number | bigint | boolean | null | undefined;
@@ -28,19 +29,20 @@ export function units(value: string | bigint | null | undefined, decimals: numbe
   return formatUnits(BigInt(value), decimals);
 }
 
-/** Unix seconds as an ISO 8601 UTC timestamp. */
+/** Unix seconds as an ISO 8601 timestamp in Dhaka time, "2026-11-15T10:30:00+06:00". */
 export function isoTime(unixSeconds: string | number | bigint | null | undefined): string {
   if (unixSeconds === null || unixSeconds === undefined || unixSeconds === "") return "";
-  return new Date(Number(unixSeconds) * 1000).toISOString();
+  const local = new Date((Number(unixSeconds) + MARKET.utcOffsetSeconds) * 1000).toISOString().slice(0, 19);
+  return `${local}${MARKET.utcOffset}`;
 }
 
 /**
- * File name such as "cap-table_HBVR_2026-11-15.csv". A name that already carries a period
+ * File name such as "cap-table_GLOT_2026-11-15.csv". A name that already carries a period
  * ("2026-01-01-to-2026-06-30") is not given today's date as well.
  */
 export function reportFileName(report: string, ...parts: (string | undefined)[]): string {
   const given = parts.filter((p): p is string => !!p);
   const dated = given.some((p) => /\d{4}-\d{2}-\d{2}/.test(p));
-  const all = dated ? [report, ...given] : [report, ...given, new Date().toISOString().slice(0, 10)];
+  const all = dated ? [report, ...given] : [report, ...given, dhakaDay(new Date())];
   return `${all.map((p) => p.replace(/[^A-Za-z0-9_-]+/g, "-")).join("_")}.csv`;
 }

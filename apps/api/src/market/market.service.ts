@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { InjectDataSource } from "@nestjs/typeorm";
 import { DataSource } from "typeorm";
+import { dhakaDay, dhakaDayStart, MARKET } from "@rwa/contracts";
 
 import { APP_CONFIG, type AppConfig } from "../config";
 
@@ -44,11 +45,12 @@ export class MarketService {
              a.metadata_uri, a.document_hash, a.custodian, a.status, a.paused,
              a.max_supply::text, a.total_supply::text, a.holder_count, a.nav_per_share::text,
              a.asset_value::text, a.valuation_at::text, a.valuation_report_hash,
-             a.income_deposited::text, a.income_claimed::text, a.distribution_count,
+             a.income_deposited::text, a.income_claimed::text, a.tax_withheld::text, a.distribution_count,
              a.created_at::text, a.created_tx,
              floor(a.total_supply * a.nav_per_share / 1e18)::numeric(78,0)::text AS market_value,
              p.id AS profile_id, p.location, p.description, p.highlights, p.documents,
-             p.target_yield_bps, p.distribution_frequency,
+             p.target_yield_bps, p.distribution_frequency, p.name_bn, p.location_bn, p.description_bn,
+             p.highlights_bn, p.shariah, p.property,
              r.min_tier, r.max_holders::text, r.lockup_until::text, r.max_balance::text, r.blocked_countries,
              first_nav.nav_per_share::text AS initial_nav_per_share
         FROM ${this.s}.asset a
@@ -114,7 +116,8 @@ export class MarketService {
   holders(token: string) {
     return this.rows(
       `SELECT h.account, h.balance::text, h.locked::text, h.frozen, h.income_claimed::text,
-              h.first_acquired_at::text, i.country, i.tier, i.expires_at::text, i.registered
+              h.tax_withheld::text, h.first_acquired_at::text, i.country, i.tier, i.tax_category,
+              i.expires_at::text, i.registered
          FROM ${this.s}.holding h
          LEFT JOIN ${this.s}.investor i ON i.wallet = h.account
         WHERE h.token = $1 AND h.balance > 0
@@ -167,7 +170,7 @@ export class MarketService {
   async portfolio(wallet: string) {
     const holdings = await this.rows(
       `SELECT h.token, a.name, a.symbol, a.asset_class, h.balance::text, h.locked::text, h.frozen,
-              h.income_claimed::text, a.nav_per_share::text, a.valuation_at::text,
+              h.income_claimed::text, h.tax_withheld::text, a.nav_per_share::text, a.valuation_at::text,
               floor(h.balance * a.nav_per_share / 1e18)::numeric(78,0)::text AS value,
               h.first_acquired_at::text
          FROM ${this.s}.holding h JOIN ${this.s}.asset a ON a.token = h.token
@@ -176,11 +179,11 @@ export class MarketService {
       [wallet.toLowerCase()],
     );
     const [identity] = await this.rows(
-      `SELECT registered, country, tier, expires_at::text FROM ${this.s}.investor WHERE wallet = $1`,
+      `SELECT registered, country, tier, tax_category, expires_at::text FROM ${this.s}.investor WHERE wallet = $1`,
       [wallet.toLowerCase()],
     );
     const claims = await this.rows(
-      `SELECT c.token, a.symbol, c.amount::text, c.timestamp::text, c.tx_hash
+      `SELECT c.token, a.symbol, c.amount::text, c.tax::text, c.timestamp::text, c.tx_hash
          FROM ${this.s}.income_claim c JOIN ${this.s}.asset a ON a.token = c.token
         WHERE c.account = $1 ORDER BY c.timestamp DESC LIMIT 50`,
       [wallet.toLowerCase()],
@@ -207,14 +210,18 @@ export class MarketService {
       positions: number;
       value: string;
       incomeClaimed: string;
+      taxWithheld: string;
+      taxCategory: number;
     }>(
-      `SELECT i.wallet, i.registered, i.country, i.tier, i.expires_at::text, i.registered_at::text,
+      `SELECT i.wallet, i.registered, i.country, i.tier, i.tax_category, i.expires_at::text, i.registered_at::text,
               coalesce(h.positions, 0)::int AS positions, coalesce(h.value, 0)::numeric(78,0)::text AS value,
-              coalesce(h.income_claimed, 0)::numeric(78,0)::text AS income_claimed
+              coalesce(h.income_claimed, 0)::numeric(78,0)::text AS income_claimed,
+              coalesce(h.tax_withheld, 0)::numeric(78,0)::text AS tax_withheld
          FROM ${this.s}.investor i
          LEFT JOIN (
            SELECT h.account, count(*) FILTER (WHERE h.balance > 0) AS positions,
-                  sum(floor(h.balance * a.nav_per_share / 1e18)) AS value, sum(h.income_claimed) AS income_claimed
+                  sum(floor(h.balance * a.nav_per_share / 1e18)) AS value, sum(h.income_claimed) AS income_claimed,
+                  sum(h.tax_withheld) AS tax_withheld
              FROM ${this.s}.holding h JOIN ${this.s}.asset a ON a.token = h.token
             GROUP BY h.account
          ) h ON h.account = i.wallet
@@ -227,20 +234,22 @@ export class MarketService {
    * subscriptions and redemptions in stablecoin, and income deposited.
    */
   async monthlyFlows(months = 12, now = new Date()) {
+    // Months are calendar months in Dhaka.
+    const [year, month] = dhakaDay(now).split("-").map(Number) as [number, number];
     const keys: string[] = [];
     for (let i = months - 1; i >= 0; i -= 1) {
-      keys.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+      keys.push(new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 7));
     }
-    const since = Math.floor(Date.parse(`${keys[0]}-01T00:00:00Z`) / 1000);
+    const since = dhakaDayStart(`${keys[0]}-01`);
     const rows = await this.rows<{ month: string; subscriptions: string; redemptions: string; income: string }>(
       `WITH flows AS (
-         SELECT to_char(to_timestamp(decided_at) AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+         SELECT to_char(to_timestamp(decided_at) AT TIME ZONE '${MARKET.timeZone}', 'YYYY-MM') AS month,
                 CASE WHEN kind = 0 THEN amount ELSE 0 END AS subscriptions,
                 CASE WHEN kind = 1 THEN settled ELSE 0 END AS redemptions,
                 0::numeric AS income
            FROM ${this.s}.desk_request WHERE status = 1 AND decided_at >= $1
          UNION ALL
-         SELECT to_char(to_timestamp(timestamp) AT TIME ZONE 'UTC', 'YYYY-MM'), 0, 0, amount
+         SELECT to_char(to_timestamp(timestamp) AT TIME ZONE '${MARKET.timeZone}', 'YYYY-MM'), 0, 0, amount
            FROM ${this.s}.distribution WHERE timestamp >= $1
        )
        SELECT month, sum(subscriptions)::numeric(78,0)::text AS subscriptions,
@@ -333,10 +342,11 @@ export class MarketService {
     );
   }
 
+  /** Income the wallet claimed: gross amount and the tax withheld from it. */
   walletClaims(wallet: string) {
-    return this.rows<{ token: string; amount: string; timestamp: string; txHash: string }>(
-      `SELECT token, amount::text, timestamp::text, tx_hash FROM ${this.s}.income_claim
-        WHERE account = $1 ORDER BY timestamp`,
+    return this.rows<{ token: string; amount: string; tax: string; timestamp: string; txHash: string }>(
+      `SELECT token, amount::text, tax::text, timestamp::text, tx_hash FROM ${this.s}.income_claim
+        WHERE account = $1 ORDER BY timestamp, id`,
       [wallet.toLowerCase()],
     );
   }
@@ -394,6 +404,26 @@ export class MarketService {
               d.statement_hash, d.tx_hash
          FROM ${this.s}.distribution d JOIN ${this.s}.asset a ON a.token = d.token
         ${where} ORDER BY d.timestamp, d.id`,
+      args,
+    );
+  }
+
+  /** Income paid out with tax withheld at source, for the withholding-tax register. */
+  withholdingReport(params: Window) {
+    const { where, args } = windowFilter("c.token", "c.timestamp", params);
+    return this.rows<{
+      timestamp: string;
+      symbol: string;
+      account: string;
+      amount: string;
+      tax: string;
+      taxCategory: number;
+      txHash: string;
+    }>(
+      `SELECT c.timestamp::text, a.symbol, c.account, c.amount::text, c.tax::text, c.tax_category, c.tx_hash
+         FROM ${this.s}.income_claim c
+         JOIN ${this.s}.asset a ON a.token = c.token
+        ${where} ORDER BY c.timestamp, c.id`,
       args,
     );
   }
