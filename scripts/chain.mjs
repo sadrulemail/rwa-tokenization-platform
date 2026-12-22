@@ -8,7 +8,7 @@ const genesis = Math.floor(Date.now() / 1000) - backdateDays * 86_400;
 
 const args = [
   "--chain-id", "31337",
-  "--accounts", "12",
+  "--accounts", "13",
   "--balance", "100000",
   "--timestamp", String(genesis),
   "--port", process.env.ANVIL_PORT ?? "8545",

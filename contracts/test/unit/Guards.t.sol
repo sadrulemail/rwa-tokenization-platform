@@ -30,7 +30,7 @@ contract GuardsTest is BaseTest {
     function test_TokenRejectsZeroInputs() public {
         vm.startPrank(officer);
         vm.expectRevert(AssetToken.ZeroAddress.selector);
-        token.setFrozen(address(0), true);
+        token.setAddressFrozen(address(0), true);
         vm.expectRevert(AssetToken.ZeroAddress.selector);
         token.forcedTransfer(address(0), alice, 1);
         vm.expectRevert(AssetToken.ZeroAmount.selector);

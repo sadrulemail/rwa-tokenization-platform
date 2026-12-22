@@ -193,9 +193,23 @@ export function Notice({ tone = "slate", title, children }: { tone?: Tone; title
   );
 }
 
-export function Tabs<T extends string>({ value, onChange, items }: { value: T; onChange: (v: T) => void; items: { id: T; label: ReactNode }[] }) {
+/** Segmented tabs. `wrap` lets the tabs share the width and wrap to a second row in narrow panels. */
+export function Tabs<T extends string>({
+  value,
+  onChange,
+  items,
+  wrap,
+}: {
+  value: T;
+  onChange: (v: T) => void;
+  items: { id: T; label: ReactNode }[];
+  wrap?: boolean;
+}) {
   return (
-    <div className="flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1" role="tablist">
+    <div
+      className={cx("flex gap-1 rounded-lg bg-slate-100 p-1", wrap ? "flex-wrap" : "overflow-x-auto")}
+      role="tablist"
+    >
       {items.map((item) => (
         <button
           key={item.id}
@@ -203,7 +217,8 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
           aria-selected={value === item.id}
           onClick={() => onChange(item.id)}
           className={cx(
-            "whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+            "whitespace-nowrap rounded-md py-1.5 text-sm font-medium transition-colors",
+            wrap ? "flex-1 px-2" : "px-3",
             value === item.id ? "bg-white text-slate-900 shadow-sm" : "text-slate-600 hover:text-slate-900",
           )}
         >

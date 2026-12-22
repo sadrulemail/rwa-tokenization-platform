@@ -10,7 +10,10 @@ import {AssetToken} from "../src/AssetToken.sol";
 import {IdentityRegistry} from "../src/IdentityRegistry.sol";
 import {IssuanceDesk} from "../src/IssuanceDesk.sol";
 import {MockStablecoin} from "../src/MockStablecoin.sol";
+import {ReserveOracle} from "../src/ReserveOracle.sol";
+import {SecondaryMarket} from "../src/SecondaryMarket.sol";
 import {IAssetCompliance} from "../src/interfaces/IAssetCompliance.sol";
+import {IAssetToken} from "../src/interfaces/IAssetToken.sol";
 
 /// @dev Deploys the whole platform the same way script/Deploy.s.sol does and lists one asset.
 abstract contract BaseTest is Test {
@@ -29,6 +32,7 @@ abstract contract BaseTest is Test {
     address internal valuator = makeAddr("valuator");
     address internal treasury = makeAddr("treasury"); // distributor and custodian
     address internal registrar = makeAddr("registrar"); // off-chain KYC service
+    address internal trustee = makeAddr("trustee"); // attests reserves
 
     address internal alice = makeAddr("alice"); // GB, professional
     address internal bob = makeAddr("bob"); // US, professional
@@ -41,6 +45,8 @@ abstract contract BaseTest is Test {
     AssetRegistry internal registry;
     IssuanceDesk internal desk;
     AssetFactory internal factory;
+    ReserveOracle internal oracle;
+    SecondaryMarket internal market;
 
     AssetToken internal token;
     AssetCompliance internal compliance;
@@ -76,6 +82,12 @@ abstract contract BaseTest is Test {
         factory.grantRole(factory.ASSET_MANAGER_ROLE(), operator);
         desk.grantRole(desk.OPERATOR_ROLE(), operator);
         desk.grantRole(desk.APPROVER_ROLE(), officer);
+        oracle = new ReserveOracle(admin);
+        market = new SecondaryMarket(admin, address(cash), address(registry), treasury);
+        desk.setReserveOracle(address(oracle));
+        oracle.grantRole(oracle.ATTESTOR_ROLE(), trustee);
+        market.grantRole(market.SUPERVISOR_ROLE(), officer);
+        market.setFee(25, treasury);
         vm.stopPrank();
 
         (token, compliance, assetId) = _createAsset(_openRules(), new uint16[](0));
@@ -120,7 +132,8 @@ abstract contract BaseTest is Test {
             assetValue: 10_000_000e6,
             valuationReportHash: keccak256("valuation report Q1"),
             rules: rules,
-            blockedCountries: blocked
+            blockedCountries: blocked,
+            terms: IAssetToken.Terms({maturityDate: 0, couponBps: 0, couponMonths: 0, parValue: 0})
         });
     }
 

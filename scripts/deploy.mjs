@@ -33,6 +33,7 @@ if (network === "anvil") {
   env.VALUATOR_ADDRESS = account(3).address;
   env.TREASURY_ADDRESS = account(4).address;
   env.REGISTRAR_ADDRESS = account(5).address;
+  env.TRUSTEE_ADDRESS = account(12).address; // attests reserves; index 6-11 are the investor wallets
 } else if (!env.DEPLOYER_PRIVATE_KEY) {
   console.error("Set DEPLOYER_PRIVATE_KEY (and the role addresses) in .env first. See .env.example.");
   process.exit(1);

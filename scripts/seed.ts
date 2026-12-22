@@ -2,11 +2,15 @@
  * Replays about eleven months of platform activity on the local chain, through the same paths the
  * web app uses, as a Bangladeshi platform would see it: investors sign in with their wallets and
  * submit KYC (NID or passport, e-TIN, mobile, nominees) to the API, the compliance officer reviews
- * it and sets each investor's withholding-tax category, the asset manager lists three taka assets,
- * investors subscribe, and the valuer, treasury and officer run valuations, income distributions
- * with tax deducted at source, transfers and redemptions.
+ * it and sets each investor's withholding-tax category, the asset manager lists four taka assets
+ * (a property, an SME note, an infrastructure fund and a green bond), the admin sets each asset's
+ * valuation, redemption and reserve policies, investors subscribe once the trustee has attested
+ * the reserves, and the valuer, treasury and officer run valuations, income distributions with tax
+ * deducted at source (paid automatically on the bond), investor-to-investor trades on the
+ * secondary market, a partial freeze, transfers and redemptions with exit fees.
  *
- * Needs: `pnpm chain`, `pnpm deploy:local`, the API (port 4000) and the indexer running.
+ * Needs: `pnpm chain`, `pnpm deploy:local`, the API (port 4000) and the indexer running. Start the
+ * API with PAYOUT_INTERVAL_SECONDS=0 so that only the seed triggers payout runs.
  * Usage:  pnpm seed
  */
 import {
@@ -17,7 +21,11 @@ import {
   getDeployment,
   issuanceDeskAbi,
   mockStablecoinAbi,
+  reserveOracleAbi,
+  ROLES,
+  secondaryMarketAbi,
   WITHHOLDING_PRESETS,
+  type OnchainAuditAction,
 } from "@rwa/contracts";
 import {
   type Abi,
@@ -61,6 +69,7 @@ const people = {
   nusrat: acct(9),
   sadia: acct(10),
   rahim: acct(11),
+  trustee: acct(12),
 };
 type Person = keyof typeof people;
 
@@ -135,7 +144,7 @@ async function send(
   abi: Abi,
   functionName: string,
   args: readonly unknown[],
-  audit?: { action: string; entityType: string; entityId?: string; summary: string },
+  audit?: { action: OnchainAuditAction; entityType: string; entityId?: string; summary: string },
 ) {
   const account: HDAccount = people[who];
   const wallet = createWalletClient({ chain: foundry, transport, account });
@@ -289,6 +298,8 @@ const kyc: Record<string, Record<string, unknown>> = {
 const doc = (name: string) => ({ name, sha256: keccak256(toHex(name)).slice(2) });
 
 type Withholding = "dividend" | "profit" | "none";
+/** Bond or note terms; `maturityDay` counts from the start of the replay. */
+type Terms = { maturityDay: number; couponBps: number; couponMonths: number; par: number };
 
 const assets = [
   {
@@ -338,6 +349,12 @@ const assets = [
     rules: { minTier: 1, maxHolders: 500, lockupDays: 90, maxBalance: 0 },
     blocked: [] as number[],
     withholding: "dividend" as Withholding,
+    terms: null as Terms | null,
+    valuation: { maxAgeDays: 120, maxChangeBps: 1000 },
+    redemption: { closed: false, feeBps: 200, noticeDays: 30 },
+    marketBandBps: 1000,
+    // Appraised property equity attributable to the issued shares plus the rent account.
+    reserveFactorBps: 10_400,
   },
   {
     key: "CSWC",
@@ -365,6 +382,12 @@ const assets = [
     rules: { minTier: 2, maxHolders: 150, lockupDays: 0, maxBalance: 0 },
     blocked: [840], // not offered to US persons
     withholding: "profit" as Withholding,
+    terms: { maturityDay: 700, couponBps: 1100, couponMonths: 3, par: 1_000 } as Terms | null,
+    valuation: { maxAgeDays: 120, maxChangeBps: 500 },
+    redemption: { closed: true, feeBps: 0, noticeDays: 0 },
+    marketBandBps: 500,
+    // Loan book principal plus cash held by the trust; the note is over-collateralised.
+    reserveFactorBps: 10_600,
   },
   {
     key: "BGIF",
@@ -393,6 +416,50 @@ const assets = [
     rules: { minTier: 1, maxHolders: 0, lockupDays: 0, maxBalance: 0 },
     blocked: [] as number[],
     withholding: "dividend" as Withholding,
+    terms: null as Terms | null,
+    valuation: { maxAgeDays: 45, maxChangeBps: 500 },
+    redemption: { closed: false, feeBps: 50, noticeDays: 0 },
+    marketBandBps: 500,
+    // Net assets on the custodian's statement plus the fund's cash buffer.
+    reserveFactorBps: 10_150,
+  },
+  {
+    key: "TSIS",
+    profile: {
+      name: "Teesta Solar Irrigation Green Bond",
+      nameBn: "তিস্তা সৌর সেচ গ্রিন বন্ড",
+      assetClass: 3,
+      location: "Nilphamari and Lalmonirhat, Rangpur",
+      locationBn: "নীলফামারী ও লালমনিরহাট, রংপুর",
+      description:
+        "Finances 420 solar irrigation pumps leased to farmer groups along the Teesta under pay-per-use agreements, replacing diesel pumps. 9.5% fixed coupon paid quarterly straight to holders' wallets; principal repaid at face value after three years. A debt service reserve account is held by the trustee.",
+      descriptionBn:
+        "তিস্তা অববাহিকায় কৃষক দলের কাছে ব্যবহারভিত্তিক চুক্তিতে ইজারা দেওয়া ৪২০টি সৌরচালিত সেচ পাম্পে অর্থায়ন, যা ডিজেল পাম্পের জায়গা নেয়। ৯.৫% নির্দিষ্ট কুপন প্রতি প্রান্তিকে সরাসরি ধারকদের ওয়ালেটে; তিন বছর পর অভিহিত মূল্যে আসল পরিশোধ। ঋণ পরিশোধ সংরক্ষিত হিসাব ট্রাস্টির কাছে থাকে।",
+      highlights: ["420 solar pumps, 9,800 farming households", "9.5% fixed coupon, paid automatically each quarter", "Debt service reserve held by the trustee"],
+      highlightsBn: ["৪২০টি সৌর পাম্প, ৯,৮০০ কৃষক পরিবার", "৯.৫% নির্দিষ্ট কুপন, প্রতি প্রান্তিকে স্বয়ংক্রিয় পরিশোধ", "ঋণ পরিশোধ সংরক্ষিত হিসাব ট্রাস্টির কাছে"],
+      documents: [
+        doc("Information memorandum"),
+        doc("Trust deed"),
+        doc("Green bond framework and second-party opinion"),
+        doc("Pump lease agreements with farmer groups"),
+      ],
+      targetYieldBps: 950,
+      distributionFrequency: "Quarterly",
+    },
+    symbol: "TSIS",
+    jurisdiction: "BD",
+    maxSupply: 200_000,
+    nav: 1_000,
+    assetValue: 200_000_000,
+    rules: { minTier: 1, maxHolders: 0, lockupDays: 0, maxBalance: 0 },
+    blocked: [] as number[],
+    withholding: "profit" as Withholding,
+    terms: { maturityDay: 3 + 3 * 365, couponBps: 950, couponMonths: 3, par: 1_000 } as Terms | null,
+    valuation: { maxAgeDays: 120, maxChangeBps: 500 },
+    redemption: { closed: true, feeBps: 0, noticeDays: 0 },
+    marketBandBps: 500,
+    // Pump assets at cost less depreciation plus the debt service reserve account.
+    reserveFactorBps: 10_300,
   },
 ];
 
@@ -449,7 +516,7 @@ async function fundWallets() {
   await mint(people.treasury.address, 5_000_000_000);
   await mint(people.farhana.address, 12_000_000);
   await mint(people.tanvir.address, 6_000_000);
-  await mint(people.lalbagh.address, 400_000_000);
+  await mint(people.lalbagh.address, 500_000_000);
   await mint(people.nusrat.address, 2_000_000);
   await send("treasury", d.settlementToken, mockStablecoinAbi, "approve", [d.issuanceDesk, maxUint256]);
 }
@@ -471,7 +538,7 @@ async function taxDefaults() {
 }
 
 async function listAssets() {
-  await at(2, "The asset manager tokenizes three assets");
+  await at(2, "The asset manager tokenizes four assets; the admin sets their policies");
   for (const a of assets) {
     const profile = await api<{ metadataURI: string; documentHash: Hex }>(
       "POST",
@@ -503,6 +570,14 @@ async function listAssets() {
             maxBalance: shares(a.rules.maxBalance),
           },
           blockedCountries: a.blocked,
+          terms: a.terms
+            ? {
+                maturityDate: BigInt(start + a.terms.maturityDay * DAY),
+                couponBps: a.terms.couponBps,
+                couponMonths: a.terms.couponMonths,
+                parValue: taka(a.terms.par),
+              }
+            : { maturityDate: 0n, couponBps: 0, couponMonths: 0, parValue: 0n },
         },
       ],
       { action: "ASSET_CREATED", entityType: "ASSET", entityId: a.symbol, summary: `Tokenized ${a.profile.name}` },
@@ -527,9 +602,69 @@ async function listAssets() {
       });
     }
     await send("treasury", d.settlementToken, mockStablecoinAbi, "approve", [token, maxUint256]);
-    const notes = [`${a.withholding} withholding`, a.profile.shariah ? `Shariah: ${a.profile.shariah.structure}` : null];
+    await setPolicies(a);
+    const notes = [
+      `${a.withholding} withholding`,
+      a.profile.shariah ? `Shariah: ${a.profile.shariah.structure}` : null,
+      a.terms ? `${a.terms.couponBps / 100}% coupon, matures ${dhakaDate(start + a.terms.maturityDay * DAY)}` : null,
+      a.redemption.closed ? "closed to redemptions" : `exit fee ${a.redemption.feeBps / 100}%, notice ${a.redemption.noticeDays} days`,
+    ];
     console.log(`  ${a.symbol} -> ${token} (${notes.filter(Boolean).join(", ")})`);
   }
+  // The bond pays its coupons automatically: the platform's paying agent pushes income to holders.
+  await send("admin", tokenOf.TSIS!, assetTokenAbi, "grantRole", [ROLES.PAYING_AGENT, d.roles.payingAgent], {
+    action: "AUTO_PAYOUT_ENABLED",
+    entityType: "ASSET",
+    entityId: "TSIS",
+    summary: `TSIS automatic payouts on (paying agent ${d.roles.payingAgent})`,
+  });
+  console.log(`  TSIS coupons paid automatically by ${d.roles.payingAgent}`);
+}
+
+/** Valuation policy (admin), redemption policy (admin) and the market price band (supervisor). */
+async function setPolicies(a: (typeof assets)[number]) {
+  const token = tokenOf[a.key]!;
+  await send("admin", token, assetTokenAbi, "setValuationPolicy", [a.valuation.maxAgeDays * DAY, a.valuation.maxChangeBps], {
+    action: "VALUATION_POLICY_UPDATED",
+    entityType: "ASSET",
+    entityId: a.key,
+    summary: `${a.key} NAV valid ${a.valuation.maxAgeDays} days, max change ${a.valuation.maxChangeBps / 100}% per update`,
+  });
+  const r = a.redemption;
+  await send("admin", d.issuanceDesk, issuanceDeskAbi, "setRedemptionPolicy", [token, r.closed, r.feeBps, r.noticeDays * DAY], {
+    action: "REDEMPTION_POLICY_UPDATED",
+    entityType: "ASSET",
+    entityId: a.key,
+    summary: r.closed ? `${a.key} closed to redemptions` : `${a.key} exit fee ${r.feeBps / 100}%, notice ${r.noticeDays} days`,
+  });
+  await send("officer", d.secondaryMarket, secondaryMarketAbi, "setMarketConfig", [token, false, a.marketBandBps], {
+    action: "MARKET_CONFIG_UPDATED",
+    entityType: "ASSET",
+    entityId: a.key,
+    summary: `${a.key} market open, price band ${a.marketBandBps / 100}% around NAV`,
+  });
+}
+
+/** The trustee attests the reserves behind each asset against what holders are owed at NAV. */
+async function attestReserves(label: string) {
+  for (const a of assets) {
+    const token = tokenOf[a.key]!;
+    const owed = (await pub.readContract({
+      address: d.reserveOracle,
+      abi: reserveOracleAbi,
+      functionName: "liabilities",
+      args: [token],
+    })) as bigint;
+    const reserves = (owed * BigInt(a.reserveFactorBps)) / 10_000n;
+    const asOf = (await pub.getBlock()).timestamp;
+    await send("trustee", d.reserveOracle, reserveOracleAbi, "attest", [token, reserves, asOf, keccak256(toHex(`${a.key} ${label}`))], {
+      action: "RESERVES_ATTESTED",
+      entityType: "ASSET",
+      entityId: a.key,
+      summary: `${a.key} reserves ${tk(reserves)} (${label})`,
+    });
+  }
+  console.log(`  trustee attested reserves for ${assets.map((a) => a.key).join(", ")} (${label})`);
 }
 
 async function subscribe(who: Person, key: string, amount: number) {
@@ -593,6 +728,9 @@ async function primaryIssuance() {
     ["nusrat", "GLOT", 500_000],
     ["nusrat", "BGIF", 400_000],
     ["farhana", "CSWC", 1_000_000],
+    ["farhana", "TSIS", 500_000],
+    ["lalbagh", "TSIS", 50_000_000],
+    ["nusrat", "TSIS", 200_000],
   ];
   for (const [who, key, amount] of plan) {
     const id = await subscribe(who, key, amount);
@@ -601,6 +739,18 @@ async function primaryIssuance() {
   // A retail investor asks for the professional-only note; the rules would block the issue, so it is rejected.
   const blocked = await subscribe("tanvir", "CSWC", 1_000_000);
   await reject(blocked, "The note is offered to professional and institutional investors only");
+
+  // The offering has closed: the trustee attests the reserves, and from now on every new share
+  // needs reserves attested within 120 days that cover the shares outstanding at NAV.
+  await attestReserves("closing of the offering");
+  for (const a of assets) {
+    await send("admin", d.reserveOracle, reserveOracleAbi, "setPolicy", [tokenOf[a.key]!, 120 * DAY, 10_000], {
+      action: "RESERVE_POLICY_UPDATED",
+      entityType: "ASSET",
+      entityId: a.key,
+      summary: `${a.key} new shares need 100% reserves attested within 120 days`,
+    });
+  }
 
   // Placement allocation: proposed by the asset manager, approved by a second person.
   const receipt = await send(
@@ -623,6 +773,7 @@ const navPlan: Record<string, Record<number, number>> = {
   GLOT: { 3: 101.2, 6: 102.5, 9: 103.1 },
   CSWC: { 3: 1001.8, 6: 999.4, 9: 1002.6 },
   BGIF: { 1: 10.12, 2: 10.05, 3: 10.23, 4: 10.36, 5: 10.28, 6: 10.46, 7: 10.57, 8: 10.48, 9: 10.7, 10: 10.79 },
+  TSIS: { 3: 1001.5, 6: 1003.0, 9: 1002.2 },
 };
 
 async function revalue(key: string, nav: number, month: number) {
@@ -653,6 +804,89 @@ async function distribute(key: string, yieldBps: number, label: string) {
   );
 }
 
+/** One coupon of a bond or note: face value x coupon rate x months / 12 on the units outstanding. */
+async function coupon(key: string, label: string) {
+  const a = assets.find((x) => x.key === key)!;
+  const supply = (await pub.readContract({ address: tokenOf[key]!, abi: assetTokenAbi, functionName: "totalSupply" })) as bigint;
+  const t = a.terms!;
+  const amount = (supply * taka(t.par) * BigInt(t.couponBps) * BigInt(t.couponMonths)) / 10n ** 18n / 120_000n;
+  await send(
+    "treasury",
+    tokenOf[key]!,
+    assetTokenAbi,
+    "depositIncome",
+    [amount, keccak256(toHex(`${key} ${label}`))],
+    { action: "INCOME_DEPOSITED", entityType: "ASSET", entityId: key, summary: `${key} ${label}: ${tk(amount)}` },
+  );
+}
+
+/** Asks the API's paying agent to pay waiting income now (it also runs on a timer in production). */
+async function runPayouts() {
+  await waitForIndexer();
+  const run = await api<{ assets: { symbol: string; accounts: number; gross: string }[]; error: string | null }>(
+    "POST",
+    "/payouts/run",
+    "treasury",
+  );
+  if (run.error) throw new Error(`Payout run failed: ${run.error}`);
+  for (const r of run.assets) console.log(`  paying agent paid ${r.accounts} ${r.symbol} holder(s) ${tk(r.gross)} (gross)`);
+}
+
+/** Places an order on the secondary market and returns its id. */
+async function placeOrder(who: Person, side: "sell" | "buy", key: string, n: number, price: number, days: number) {
+  const token = tokenOf[key]!;
+  if (side === "sell") await send(who, token, assetTokenAbi, "approve", [d.secondaryMarket, shares(n)]);
+  else await send(who, d.settlementToken, mockStablecoinAbi, "approve", [d.secondaryMarket, taka(n * price)]);
+  const receipt = await send(
+    who,
+    d.secondaryMarket,
+    secondaryMarketAbi,
+    side === "sell" ? "placeSellOrder" : "placeBuyOrder",
+    [token, shares(n), taka(price), BigInt(clock + days * DAY)],
+    {
+      action: "MARKET_ORDER_PLACED",
+      entityType: "ASSET",
+      entityId: key,
+      summary: `${side === "sell" ? "Sell" : "Buy"} order for ${grouped(n)} ${key} at BDT ${grouped(price, 2)}`,
+    },
+  );
+  for (const log of receipt.logs) {
+    try {
+      const ev = decodeEventLog({ abi: secondaryMarketAbi, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+      if (ev.eventName === "OrderPlaced") {
+        console.log(`  ${kyc[who]!.fullName} ${side === "sell" ? "offers" : "bids for"} ${grouped(n)} ${key} at BDT ${grouped(price, 2)}`);
+        return ev.args.id;
+      }
+    } catch {
+      // other contract
+    }
+  }
+  throw new Error("OrderPlaced not found");
+}
+
+/** Takes `n` shares of a book order; the taker approves taka (buying) or shares (selling) first. */
+async function fillOrder(who: Person, id: bigint, key: string, n: number, price: number, takerBuys: boolean) {
+  if (takerBuys) await send(who, d.settlementToken, mockStablecoinAbi, "approve", [d.secondaryMarket, taka(n * price)]);
+  else await send(who, tokenOf[key]!, assetTokenAbi, "approve", [d.secondaryMarket, shares(n)]);
+  await send(who, d.secondaryMarket, secondaryMarketAbi, "fill", [id, shares(n)], {
+    action: takerBuys ? "MARKET_BUY" : "MARKET_SELL",
+    entityType: "ASSET",
+    entityId: key,
+    summary: `${takerBuys ? "Bought" : "Sold"} ${grouped(n)} ${key} at BDT ${grouped(price, 2)} (order #${id})`,
+  });
+  console.log(`  ${kyc[who]!.fullName} ${takerBuys ? "bought" : "sold"} ${grouped(n)} ${key} at BDT ${grouped(price, 2)}`);
+}
+
+async function cancelOrder(who: Person, id: bigint, key: string, why: string) {
+  await send(who, d.secondaryMarket, secondaryMarketAbi, "cancelOrder", [id], {
+    action: "MARKET_ORDER_CANCELLED",
+    entityType: "ASSET",
+    entityId: key,
+    summary: `Cancelled market order #${id} for ${key}: ${why}`,
+  });
+  console.log(`  ${kyc[who]!.fullName} cancelled order #${id} (${why})`);
+}
+
 async function claim(who: Person, key: string) {
   const token = tokenOf[key]!;
   const [gross, tax] = (await pub.readContract({
@@ -671,14 +905,21 @@ async function claim(who: Person, key: string) {
 }
 
 async function operateYear() {
+  let tsisAsk = 0n;
+  let glotBid = 0n;
   for (let month = 1; month <= 10; month++) {
     await at(3 + month * 30, `Month ${month}`);
-    for (const key of ["GLOT", "CSWC", "BGIF"]) {
+    for (const key of ["GLOT", "CSWC", "BGIF", "TSIS"]) {
       const nav = navPlan[key]![month];
       if (nav) await revalue(key, nav, month);
     }
     await distribute("GLOT", 60, `net rent month ${month}`);
-    if (month % 3 === 0) await distribute("CSWC", 275, `profit Q${month / 3}`);
+    if (month % 3 === 0) await coupon("CSWC", `profit Q${month / 3}`);
+    if (month % 3 === 0) {
+      await coupon("TSIS", `coupon ${month / 3}`);
+      await runPayouts();
+      await attestReserves(`quarter ${month / 3} statement`);
+    }
     if (month === 6) await distribute("BGIF", 350, "interim dividend");
 
     await claim("farhana", "GLOT");
@@ -707,9 +948,15 @@ async function operateYear() {
         entityId: "CSWC",
         summary: "Transferred 400 CSWC to Farhana Rahman",
       });
+      // Secondary market: Farhana offers bond units just above par and Nusrat takes part of them;
+      // the provident fund bids for GLOT and Tanvir sells into the bid.
+      tsisAsk = await placeOrder("farhana", "sell", "TSIS", 300, 1_002, 150);
+      await fillOrder("nusrat", tsisAsk, "TSIS", 100, 1_002, true);
+      glotBid = await placeOrder("lalbagh", "buy", "GLOT", 2_000, 101.5, 150);
+      await fillOrder("tanvir", glotBid, "GLOT", 1_000, 101.5, false);
     }
     if (month === 5) {
-      await send("officer", tokenOf.GLOT!, assetTokenAbi, "setFrozen", [people.nusrat.address, true], {
+      await send("officer", tokenOf.GLOT!, assetTokenAbi, "setAddressFrozen", [people.nusrat.address, true], {
         action: "WALLET_FROZEN",
         entityType: "WALLET",
         entityId: people.nusrat.address,
@@ -717,7 +964,7 @@ async function operateYear() {
       });
     }
     if (month === 6) {
-      await send("officer", tokenOf.GLOT!, assetTokenAbi, "setFrozen", [people.nusrat.address, false], {
+      await send("officer", tokenOf.GLOT!, assetTokenAbi, "setAddressFrozen", [people.nusrat.address, false], {
         action: "WALLET_UNFROZEN",
         entityType: "WALLET",
         entityId: people.nusrat.address,
@@ -733,7 +980,20 @@ async function operateYear() {
         [tokenOf.BGIF!, shares(12_000), 0n],
         { action: "REDEMPTION_REQUESTED", entityType: "ASSET", entityId: "BGIF", summary: "Requested redemption of 12,000 BGIF" },
       );
-      await approve(requestId(receipt.logs), "Tanvir Hossain redeems 12,000 BGIF at NAV");
+      await approve(requestId(receipt.logs), "Tanvir Hossain redeems 12,000 BGIF at NAV less the 0.5% exit fee");
+      await cancelOrder("farhana", tsisAsk, "TSIS", "the rest of the offer withdrawn");
+    }
+    if (month === 8) {
+      await cancelOrder("lalbagh", glotBid, "GLOT", "the fund's allocation to the property is full");
+      // A bank marks a lien on part of Tanvir's GLOT against a business loan: those shares cannot
+      // move until the lien is lifted, the rest stays tradable, and all of it keeps earning rent.
+      await send("officer", tokenOf.GLOT!, assetTokenAbi, "freezePartialTokens", [people.tanvir.address, shares(2_000)], {
+        action: "SHARES_FROZEN",
+        entityType: "WALLET",
+        entityId: people.tanvir.address,
+        summary: "Froze 2,000 GLOT of Tanvir Hossain: lien marked by his bank against a business loan",
+      });
+      console.log("  2,000 of Tanvir Hossain's GLOT frozen under a bank lien");
     }
     if (month === 9) {
       const receipt = await send(
@@ -775,7 +1035,11 @@ async function openItems() {
   });
   await revalue("GLOT", 104.8, 11);
   await revalue("BGIF", 10.88, 11);
+  await attestReserves("month 11 statement");
   await distribute("GLOT", 60, "net rent month 11");
+  // Orders waiting on the book.
+  await placeOrder("farhana", "sell", "TSIS", 150, 1_004, 30);
+  await placeOrder("tanvir", "buy", "BGIF", 5_000, 10.85, 30);
   // Claimed after his category change, so the tax is deducted at the lower rate.
   await claim("tanvir", "GLOT");
   await claim("farhana", "GLOT");
@@ -857,8 +1121,30 @@ async function checkBackOffice() {
   const since = `${Number(fy.slice(0, 4)) - 1}-07-01`;
   const withholding = await csv(`/reports/withholding?from=${since}&to=${today}`, "officer");
   console.log(`  Withholding register since ${since}: ${withholding.length - 1} income payments`);
+  const automatic = withholding.filter((row) => row.includes("Automatic payout")).length;
+  console.log(`  ${automatic} of them paid automatically by the paying agent`);
+  if (automatic === 0) throw new Error("Expected automatic TSIS coupon payments in the withholding register");
   const capTable = await csv(`/reports/cap-table?token=${tokenOf.GLOT}`, "officer");
   console.log(`  GLOT cap table export: ${capTable.length - 1} holders`);
+
+  const trades = await csv(`/reports/trades?from=${since}&to=${today}`, "officer");
+  console.log(`  Secondary market trades: ${trades.length - 1}`);
+  if (trades.length - 1 !== 2) throw new Error(`Expected 2 secondary market trades, got ${trades.length - 1}`);
+  for (const a of assets) {
+    const history = await api<{ coverageBps: number | null }[]>("GET", `/market/assets/${tokenOf[a.key]}/reserves`);
+    const latest = history[0]?.coverageBps ?? 0;
+    console.log(`  ${a.key} reserves: ${history.length} attestations, latest coverage ${(latest / 100).toFixed(1)}%`);
+    if (latest < 10_000) throw new Error(`${a.key}: reserves do not cover the shares outstanding`);
+  }
+  const book = await api<unknown[]>("GET", `/market/assets/${tokenOf.TSIS}/orders`);
+  if (book.length !== 1) throw new Error(`Expected one open TSIS order, got ${book.length}`);
+  const lien = (await pub.readContract({
+    address: tokenOf.GLOT!,
+    abi: assetTokenAbi,
+    functionName: "getFrozenTokens",
+    args: [people.tanvir.address],
+  })) as bigint;
+  if (lien !== shares(2_000)) throw new Error("Expected 2,000 of Tanvir's GLOT frozen");
 }
 
 /** The seed mines blocks faster than the indexer polls: wait until it has reached the chain head. */

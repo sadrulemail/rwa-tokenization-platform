@@ -144,7 +144,7 @@ class CreateProfileDto {
 
   @Type(() => Number)
   @IsInt()
-  @IsIn([0, 1, 2])
+  @IsIn([0, 1, 2, 3])
   assetClass: number;
 
   @IsString()
@@ -302,7 +302,7 @@ export class AssetsController {
   async metadata(@Param("id", ParseUUIDPipe) id: string) {
     const p = await this.profiles.findOneBy({ id });
     if (!p) throw new NotFoundException("Asset profile not found");
-    const slug = ["real-estate", "private-credit", "investment-fund"][p.assetClass];
+    const slug = ["real-estate", "private-credit", "investment-fund", "bond"][p.assetClass];
     return {
       name: p.name,
       ...(p.nameBn ? { name_bn: p.nameBn } : {}),

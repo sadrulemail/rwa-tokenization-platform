@@ -1,6 +1,6 @@
 "use client";
 
-import { assetTokenAbi, countryByNumeric, getDeployment, issuanceDeskAbi, TAX_CATEGORIES } from "@rwa/contracts";
+import { assetTokenAbi, countryByNumeric, getDeployment, issuanceDeskAbi, secondaryMarketAbi, TAX_CATEGORIES } from "@rwa/contracts";
 import Link from "next/link";
 import type { Abi } from "viem";
 import { useAccount, useReadContracts } from "wagmi";
@@ -69,6 +69,13 @@ function Portfolio() {
       );
     }
   };
+
+  const cancelOrder = (id: string, symbol: string) =>
+    tx.run(
+      t("trade.txCancel"),
+      { address: deployment.secondaryMarket, abi: secondaryMarketAbi as Abi, functionName: "cancelOrder", args: [BigInt(id)] },
+      { action: "MARKET_ORDER_CANCELLED", entityType: "ASSET", entityId: symbol, summary: `Cancelled market order #${id} for ${symbol}` },
+    );
 
   const cancel = (id: string) =>
     tx.run(
@@ -195,6 +202,12 @@ function Portfolio() {
                       <Badge tone="rose">{t("pf.frozen")}</Badge>
                     </span>
                   )}
+                  {!h.frozen && h.frozenTokens !== "0" && (
+                    <span className="ml-2">
+                      <Badge tone="rose">{t("pf.frozenShares", { n: formatShares(h.frozenTokens) })}</Badge>
+                    </span>
+                  )}
+                  {h.maturityDate !== "0" && <p className="text-xs text-slate-500">{t("pf.matures", { date: formatDate(h.maturityDate) })}</p>}
                 </Td>
                 <Td className="tabular-nums">{formatShares(h.balance)}</Td>
                 <Td className="tabular-nums">{h.locked !== "0" ? formatShares(h.locked) : "—"}</Td>
@@ -262,7 +275,14 @@ function Portfolio() {
               {portfolio.data.claims.slice(0, 12).map((c) => (
                 <tr key={c.txHash}>
                   <Td>{formatDate(c.timestamp)}</Td>
-                  <Td>{c.symbol}</Td>
+                  <Td>
+                    {c.symbol}
+                    {c.automatic && (
+                      <span className="ml-2">
+                        <Badge tone="teal">{t("pf.autoPaid")}</Badge>
+                      </span>
+                    )}
+                  </Td>
                   <Td className="tabular-nums">{formatTaka(c.amount)}</Td>
                   <Td className="tabular-nums text-slate-500">{formatTaka(c.tax)}</Td>
                   <Td className="tabular-nums font-medium">{formatTaka(BigInt(c.amount) - BigInt(c.tax ?? 0))}</Td>
@@ -274,6 +294,63 @@ function Portfolio() {
             </Table>
           ) : (
             <Empty title={t("pf.noIncome")} />
+          )}
+        </Card>
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader title={t("pf.orders")} />
+          {portfolio.data?.orders.length ? (
+            <Table head={["#", t("th.side"), t("th.asset"), t("th.shares"), t("th.price"), t("th.expires"), ""]}>
+              {portfolio.data.orders.map((o) => (
+                <tr key={o.id}>
+                  <Td className="text-slate-500">{digits(o.id)}</Td>
+                  <Td>
+                    <Badge tone={o.side === 0 ? "amber" : "teal"}>{text(`side.${o.side}`, String(o.side))}</Badge>
+                  </Td>
+                  <Td>{o.symbol}</Td>
+                  <Td className="tabular-nums">{formatShares(BigInt(o.shares) - BigInt(o.filled))}</Td>
+                  <Td className="tabular-nums">{formatTaka(o.price)}</Td>
+                  <Td>{formatDate(o.expiresAt)}</Td>
+                  <Td>
+                    <Button size="sm" variant="secondary" loading={tx.busy} onClick={() => void cancelOrder(o.id, o.symbol).catch(() => {})}>
+                      {t("common.cancel")}
+                    </Button>
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          ) : (
+            <Empty title={t("pf.noOrders")} />
+          )}
+        </Card>
+        <Card>
+          <CardHeader title={t("pf.trades")} />
+          {portfolio.data?.trades.length ? (
+            <Table head={[t("th.date"), t("th.side"), t("th.asset"), t("th.shares"), t("th.price"), t("th.cash"), t("th.tx")]}>
+              {portfolio.data.trades.slice(0, 12).map((x) => {
+                const buy = x.direction === "BUY";
+                const cash = buy ? BigInt(x.value) : BigInt(x.value) - BigInt(x.fee);
+                return (
+                  <tr key={x.txHash + x.orderId}>
+                    <Td>{formatDate(x.timestamp)}</Td>
+                    <Td>
+                      <Badge tone={buy ? "teal" : "amber"}>{text(`side.${buy ? 1 : 0}`, x.direction)}</Badge>
+                    </Td>
+                    <Td>{x.symbol}</Td>
+                    <Td className="tabular-nums">{formatShares(x.shares)}</Td>
+                    <Td className="tabular-nums">{formatTaka(x.price)}</Td>
+                    <Td className="tabular-nums">{`${buy ? "−" : "+"}${formatTaka(cash)}`}</Td>
+                    <Td>
+                      <TxLink hash={x.txHash} />
+                    </Td>
+                  </tr>
+                );
+              })}
+            </Table>
+          ) : (
+            <Empty title={t("pf.noTrades")} />
           )}
         </Card>
       </div>

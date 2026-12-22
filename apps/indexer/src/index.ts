@@ -1,4 +1,4 @@
-import { assetComplianceAbi, assetRegistryAbi, assetTokenAbi } from "@rwa/contracts";
+import { assetComplianceAbi, assetFactoryAbi, assetRegistryAbi, assetTokenAbi } from "@rwa/contracts";
 import { replaceBigInts } from "ponder";
 import { type Context, type Event, ponder } from "ponder:registry";
 import {
@@ -9,8 +9,12 @@ import {
   distribution,
   holding,
   incomeClaim,
+  incomePayout,
   investor,
+  marketOrder,
+  reserveAttestation,
   shareTransfer,
+  trade,
   valuation,
 } from "ponder:schema";
 import { type Address, zeroAddress } from "viem";
@@ -24,6 +28,7 @@ type AnyContext = Context;
 
 const eventId = (event: AnyEvent) => `${event.transaction.hash}-${event.log.logIndex}`;
 const lower = (a: Address) => a.toLowerCase() as Address;
+const SHARE_UNIT = 10n ** 18n;
 
 async function record(
   event: AnyEvent,
@@ -50,18 +55,21 @@ async function record(
     .onConflictDoNothing();
 }
 
+type HoldingState = {
+  balance: bigint;
+  locked: bigint;
+  frozen: boolean;
+  frozenTokens: bigint;
+  incomeClaimed: bigint;
+  taxWithheld: bigint;
+};
+
 async function upsertHolding(
   context: AnyContext,
   token: Address,
   account: Address,
   timestamp: bigint,
-  change: (row: { balance: bigint; locked: bigint; frozen: boolean; incomeClaimed: bigint; taxWithheld: bigint }) => Partial<{
-    balance: bigint;
-    locked: bigint;
-    frozen: boolean;
-    incomeClaimed: bigint;
-    taxWithheld: bigint;
-  }>,
+  change: (row: HoldingState) => Partial<HoldingState>,
 ) {
   const key = { token: lower(token), account: lower(account) };
   const existing = await context.db.find(holding, key);
@@ -69,6 +77,7 @@ async function upsertHolding(
     balance: 0n,
     locked: 0n,
     frozen: false,
+    frozenTokens: 0n,
     incomeClaimed: 0n,
     taxWithheld: 0n,
     firstAcquiredAt: null,
@@ -146,7 +155,8 @@ ponder.on("AssetFactory:AssetCreated", async ({ event, context }) => {
   const read = <T>(address: Address, abi: readonly unknown[], functionName: string, args: unknown[] = []) =>
     context.client.readContract({ address, abi: abi as never, functionName: functionName as never, args: args as never, blockNumber }) as Promise<T>;
 
-  const [record_, custodian, maxSupply, navPerShare, assetValue, valuationAt, reportHash, rules] = await Promise.all([
+  const [record_, custodian, maxSupply, navPerShare, assetValue, valuationAt, reportHash, rules, terms, navFeed] =
+    await Promise.all([
     read<{ status: number; metadataURI: string; documentHash: `0x${string}`; jurisdiction: string }>(
       registry,
       assetRegistryAbi,
@@ -164,6 +174,12 @@ ponder.on("AssetFactory:AssetCreated", async ({ event, context }) => {
       assetComplianceAbi,
       "rules",
     ),
+    read<{ maturityDate: bigint; couponBps: number; couponMonths: number; parValue: bigint }>(
+      token,
+      assetTokenAbi,
+      "terms",
+    ),
+    read<Address>(context.contracts.AssetFactory.address as Address, assetFactoryAbi, "navFeedOf", [token]),
   ]);
 
   await context.db.insert(asset).values({
@@ -190,6 +206,29 @@ ponder.on("AssetFactory:AssetCreated", async ({ event, context }) => {
     taxWithheld: 0n,
     distributionCount: 0,
     paused: false,
+    maturityDate: BigInt(terms.maturityDate),
+    couponBps: terms.couponBps,
+    couponMonths: terms.couponMonths,
+    parValue: terms.parValue,
+    principalRepaid: 0n,
+    navFeed: navFeed === zeroAddress ? null : lower(navFeed),
+    maxValuationAge: 0n,
+    maxNavChangeBps: 0,
+    redemptionClosed: false,
+    redemptionFeeBps: 0,
+    redemptionNotice: 0n,
+    redemptionFees: 0n,
+    reserves: null,
+    reservesAsOf: null,
+    reserveAttestations: 0,
+    reserveMaxAge: 0n,
+    reserveMinCoverageBps: 0,
+    marketHalted: false,
+    marketBandBps: 0,
+    lastTradePrice: null,
+    lastTradeAt: null,
+    tradeCount: 0,
+    tradeVolume: 0n,
     createdAt: event.block.timestamp,
     createdTx: event.transaction.hash,
   });
@@ -380,6 +419,8 @@ ponder.on("AssetToken:IncomeClaimed", async ({ event, context }) => {
   const { account, amount, tax } = event.args;
   // Events are handled in chain order, so the investor row holds the category the token applied.
   const claimant = await context.db.find(investor, { wallet: lower(account) });
+  // A holder claims for themselves; anyone else sending the transaction is the paying agent.
+  const paidBy = lower(event.transaction.from);
   await context.db.insert(incomeClaim).values({
     id: eventId(event),
     token: lower(token),
@@ -387,6 +428,8 @@ ponder.on("AssetToken:IncomeClaimed", async ({ event, context }) => {
     amount,
     tax,
     taxCategory: claimant?.taxCategory ?? 0,
+    paidBy,
+    automatic: paidBy !== lower(account),
     timestamp: event.block.timestamp,
     txHash: event.transaction.hash,
   });
@@ -399,6 +442,31 @@ ponder.on("AssetToken:IncomeClaimed", async ({ event, context }) => {
     taxWithheld: a.taxWithheld + tax,
   }));
   await record(event, context, "AssetToken", "IncomeClaimed", { token, account });
+});
+
+ponder.on("AssetToken:IncomePaid", async ({ event, context }) => {
+  const token = event.log.address;
+  const { payingAgent, accounts, gross, tax } = event.args;
+  await context.db.insert(incomePayout).values({
+    id: eventId(event),
+    token: lower(token),
+    payingAgent: lower(payingAgent),
+    accounts: Number(accounts),
+    gross,
+    tax,
+    timestamp: event.block.timestamp,
+    txHash: event.transaction.hash,
+  });
+  await record(event, context, "AssetToken", "IncomePaid", { token });
+});
+
+ponder.on("AssetToken:ValuationPolicyUpdated", async ({ event, context }) => {
+  const token = event.log.address;
+  await updateAsset(context, token, () => ({
+    maxValuationAge: BigInt(event.args.maxAge),
+    maxNavChangeBps: event.args.maxChangeBps,
+  }));
+  await record(event, context, "AssetToken", "ValuationPolicyUpdated", { token });
 });
 
 ponder.on("AssetToken:WithholdingRatesUpdated", async ({ event, context }) => {
@@ -415,6 +483,24 @@ ponder.on("AssetToken:AddressFrozen", async ({ event, context }) => {
     frozen: event.args.frozen,
   }));
   await record(event, context, "AssetToken", "AddressFrozen", { token, account: event.args.account });
+});
+
+ponder.on("AssetToken:TokensFrozen", async ({ event, context }) => {
+  const token = event.log.address;
+  const { account, amount } = event.args;
+  await upsertHolding(context, token, account, event.block.timestamp, (h) => ({
+    frozenTokens: h.frozenTokens + amount,
+  }));
+  await record(event, context, "AssetToken", "TokensFrozen", { token, account });
+});
+
+ponder.on("AssetToken:TokensUnfrozen", async ({ event, context }) => {
+  const token = event.log.address;
+  const { account, amount } = event.args;
+  await upsertHolding(context, token, account, event.block.timestamp, (h) => ({
+    frozenTokens: h.frozenTokens - amount,
+  }));
+  await record(event, context, "AssetToken", "TokensUnfrozen", { token, account });
 });
 
 ponder.on("AssetToken:SharesLocked", async ({ event, context }) => {
@@ -515,6 +601,37 @@ ponder.on("IssuanceDesk:RequestRejected", async ({ event, context }) => {
   await record(event, context, "IssuanceDesk", "RequestRejected", { token: row.token, account: row.account });
 });
 
+ponder.on("IssuanceDesk:RedemptionFeeCharged", async ({ event, context }) => {
+  const { id, token, fee } = event.args;
+  const row = await context.db.update(deskRequest, { id }).set({ fee });
+  await updateAsset(context, token, (a) => ({ redemptionFees: a.redemptionFees + fee }));
+  await record(event, context, "IssuanceDesk", "RedemptionFeeCharged", { token, account: row.account });
+});
+
+ponder.on("IssuanceDesk:RedemptionPolicyUpdated", async ({ event, context }) => {
+  const { token, closed, feeBps, noticePeriod } = event.args;
+  await updateAsset(context, token, () => ({
+    redemptionClosed: closed,
+    redemptionFeeBps: feeBps,
+    redemptionNotice: BigInt(noticePeriod),
+  }));
+  await record(event, context, "IssuanceDesk", "RedemptionPolicyUpdated", { token });
+});
+
+ponder.on("IssuanceDesk:MaturityRedeemed", async ({ event, context }) => {
+  const { token, holder, payout } = event.args;
+  await updateAsset(context, token, (a) => ({ principalRepaid: a.principalRepaid + payout }));
+  await record(event, context, "IssuanceDesk", "MaturityRedeemed", { token, account: holder });
+});
+
+ponder.on("IssuanceDesk:ReserveOracleUpdated", async ({ event, context }) => {
+  await record(event, context, "IssuanceDesk", "ReserveOracleUpdated");
+});
+
+ponder.on("IssuanceDesk:TreasuryUpdated", async ({ event, context }) => {
+  await record(event, context, "IssuanceDesk", "TreasuryUpdated");
+});
+
 ponder.on("IssuanceDesk:RequestCancelled", async ({ event, context }) => {
   const row = await context.db.update(deskRequest, { id: event.args.id }).set({
     status: 3,
@@ -523,4 +640,119 @@ ponder.on("IssuanceDesk:RequestCancelled", async ({ event, context }) => {
     decidedTx: event.transaction.hash,
   });
   await record(event, context, "IssuanceDesk", "RequestCancelled", { token: row.token, account: row.account });
+});
+
+// ------------------------------------------------------------------------------------------
+// Proof of reserves
+// ------------------------------------------------------------------------------------------
+
+ponder.on("ReserveOracle:ReserveAttested", async ({ event, context }) => {
+  const { token, round, reserves, asOf, reportHash, attestor } = event.args;
+  const row = await context.db.find(asset, { token: lower(token) });
+  const liabilities = row ? (row.totalSupply * row.navPerShare) / SHARE_UNIT : 0n;
+  await context.db.insert(reserveAttestation).values({
+    id: eventId(event),
+    token: lower(token),
+    round,
+    reserves,
+    asOf: BigInt(asOf),
+    reportHash,
+    attestor: lower(attestor),
+    liabilities,
+    coverageBps: liabilities === 0n ? null : Number((reserves * 10_000n) / liabilities),
+    timestamp: event.block.timestamp,
+    txHash: event.transaction.hash,
+  });
+  await updateAsset(context, token, (a) => ({
+    reserves,
+    reservesAsOf: BigInt(asOf),
+    reserveAttestations: a.reserveAttestations + 1,
+  }));
+  await record(event, context, "ReserveOracle", "ReserveAttested", { token });
+});
+
+ponder.on("ReserveOracle:ReservePolicyUpdated", async ({ event, context }) => {
+  const { token, maxAge, minCoverageBps } = event.args;
+  await updateAsset(context, token, () => ({
+    reserveMaxAge: BigInt(maxAge),
+    reserveMinCoverageBps: minCoverageBps,
+  }));
+  await record(event, context, "ReserveOracle", "ReservePolicyUpdated", { token });
+});
+
+// ------------------------------------------------------------------------------------------
+// Secondary market
+// ------------------------------------------------------------------------------------------
+
+ponder.on("SecondaryMarket:OrderPlaced", async ({ event, context }) => {
+  const { id, side, token, maker, shares, price, expiresAt } = event.args;
+  await context.db.insert(marketOrder).values({
+    id,
+    side,
+    status: 0,
+    token: lower(token),
+    maker: lower(maker),
+    shares,
+    filled: 0n,
+    price,
+    expiresAt: BigInt(expiresAt),
+    createdAt: event.block.timestamp,
+    createdTx: event.transaction.hash,
+    updatedAt: event.block.timestamp,
+  });
+  await record(event, context, "SecondaryMarket", "OrderPlaced", { token, account: maker });
+});
+
+ponder.on("SecondaryMarket:OrderCancelled", async ({ event, context }) => {
+  const row = await context.db.update(marketOrder, { id: event.args.id }).set({
+    status: 2,
+    closedBy: lower(event.args.by),
+    closedAt: event.block.timestamp,
+    updatedAt: event.block.timestamp,
+  });
+  await record(event, context, "SecondaryMarket", "OrderCancelled", { token: row.token, account: row.maker });
+});
+
+ponder.on("SecondaryMarket:Trade", async ({ event, context }) => {
+  const { orderId, token, seller, buyer, shares, price, value, fee } = event.args;
+  await context.db.insert(trade).values({
+    id: eventId(event),
+    orderId,
+    token: lower(token),
+    seller: lower(seller),
+    buyer: lower(buyer),
+    shares,
+    price,
+    value,
+    fee,
+    timestamp: event.block.timestamp,
+    txHash: event.transaction.hash,
+  });
+  await context.db.update(marketOrder, { id: orderId }).set((o) => {
+    const filled = o.filled + shares;
+    const done = filled === o.shares;
+    return {
+      filled,
+      status: done ? 1 : o.status,
+      closedAt: done ? event.block.timestamp : o.closedAt,
+      updatedAt: event.block.timestamp,
+    };
+  });
+  await updateAsset(context, token, (a) => ({
+    lastTradePrice: price,
+    lastTradeAt: event.block.timestamp,
+    tradeCount: a.tradeCount + 1,
+    tradeVolume: a.tradeVolume + value,
+  }));
+  await record(event, context, "SecondaryMarket", "Trade", { token, account: seller });
+});
+
+ponder.on("SecondaryMarket:MarketConfigUpdated", async ({ event, context }) => {
+  const { token, halted, priceBandBps } = event.args;
+  await updateAsset(context, token, () => ({ marketHalted: halted, marketBandBps: priceBandBps }));
+  await record(event, context, "SecondaryMarket", "MarketConfigUpdated", { token });
+});
+
+ponder.on("SecondaryMarket:FeeUpdated", async ({ event, context }) => {
+  await record(event, context, "SecondaryMarket", "FeeUpdated");
 });

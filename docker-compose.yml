@@ -21,7 +21,7 @@ services:
     profiles: ["chain"]
     image: ghcr.io/foundry-rs/foundry:stable
     container_name: rwa-anvil
-    entrypoint: ["anvil", "--host", "0.0.0.0", "--chain-id", "31337", "--accounts", "12"]
+    entrypoint: ["anvil", "--host", "0.0.0.0", "--chain-id", "31337", "--accounts", "13"]
     ports:
       - "8545:8545"
 

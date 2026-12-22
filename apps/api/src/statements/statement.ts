@@ -5,7 +5,8 @@
  * for any past date. Income is shown two ways: earned (each distribution in the period, at the
  * balance held when it was paid, the same rounding as AssetToken) and received (claims paid out).
  * Income received is gross; tax withheld at source on each claim is shown beside it, and the cash
- * line carries the net amount the investor got.
+ * line carries the net amount the investor got. Secondary-market trades and repayment at maturity
+ * carry the cash they settled, like issuance-desk subscriptions and redemptions.
  */
 
 const SHARE_UNIT = 10n ** 18n;
@@ -42,6 +43,12 @@ export type StatementValuation = { token: string; navPerShare: bigint; timestamp
 /** An approved issuance-desk request for this wallet, keyed by the transaction that settled it. */
 export type StatementSettlement = { txHash: string; kind: 0 | 1 | 2; cash: bigint };
 
+/** A secondary-market trade of this wallet: the cash the buyer paid, or the seller received after fees. */
+export type StatementTrade = { txHash: string; side: "BUY" | "SELL"; cash: bigint };
+
+/** Principal repaid at par when a bond or note matured. */
+export type StatementRepayment = { txHash: string; token: string; cash: bigint };
+
 export type StatementInput = {
   wallet: string;
   from: number; // unix seconds, inclusive
@@ -52,6 +59,8 @@ export type StatementInput = {
   claims: StatementClaim[]; // the wallet's claims, any date
   valuations: StatementValuation[]; // valuations of the wallet's assets up to `to`
   settlements: StatementSettlement[];
+  trades?: StatementTrade[];
+  repayments?: StatementRepayment[];
 };
 
 export type LineType =
@@ -59,6 +68,9 @@ export type LineType =
   | "ALLOCATION"
   | "ISSUANCE"
   | "REDEMPTION"
+  | "MATURITY"
+  | "MARKET_BUY"
+  | "MARKET_SELL"
   | "TRANSFER_IN"
   | "TRANSFER_OUT"
   | "INCOME_EARNED"
@@ -142,6 +154,8 @@ export function incomeFor(balance: bigint, distribution: Pick<StatementDistribut
 export function buildStatement(input: StatementInput): Statement {
   const wallet = input.wallet.toLowerCase();
   const settlementByTx = new Map(input.settlements.map((s) => [`${s.txHash}:${s.kind === 1 ? "out" : "in"}`, s]));
+  const tradeByTx = new Map((input.trades ?? []).map((t) => [`${t.txHash}:${t.side === "BUY" ? "in" : "out"}`, t]));
+  const repaymentByTx = new Map((input.repayments ?? []).map((r) => [`${r.txHash}:${r.token}`, r]));
   const inPeriod = (t: number) => t >= input.from && t <= input.to;
   const lines: StatementLine[] = [];
   const positions: StatementPosition[] = [];
@@ -188,15 +202,22 @@ export function buildStatement(input: StatementInput): Statement {
         if (settlement?.kind === 0) cash = -settlement.cash;
         p.subscribed += t.amount;
       } else if (burned) {
-        type = "REDEMPTION";
-        if (settlement?.kind === 1) cash = settlement.cash;
+        const repayment = repaymentByTx.get(`${t.txHash}:${asset.token}`);
+        type = repayment ? "MATURITY" : "REDEMPTION";
+        if (repayment) cash = repayment.cash;
+        else if (settlement?.kind === 1) cash = settlement.cash;
         p.redeemed += t.amount;
-      } else if (incoming) {
-        type = "TRANSFER_IN";
-        p.transferredIn += t.amount;
       } else {
-        type = "TRANSFER_OUT";
-        p.transferredOut += t.amount;
+        const trade = tradeByTx.get(`${t.txHash}:${incoming ? "in" : "out"}`);
+        if (incoming) {
+          type = trade ? "MARKET_BUY" : "TRANSFER_IN";
+          if (trade) cash = -trade.cash;
+          p.transferredIn += t.amount;
+        } else {
+          type = trade ? "MARKET_SELL" : "TRANSFER_OUT";
+          if (trade) cash = trade.cash;
+          p.transferredOut += t.amount;
+        }
       }
       if (cash < 0n) p.cashInvested += -cash;
       if (cash > 0n) p.cashReturned += cash;
@@ -286,10 +307,13 @@ const LINE_ORDER: LineType[] = [
   "ALLOCATION",
   "ISSUANCE",
   "TRANSFER_IN",
+  "MARKET_BUY",
   "INCOME_EARNED",
   "INCOME_RECEIVED",
   "TRANSFER_OUT",
+  "MARKET_SELL",
   "REDEMPTION",
+  "MATURITY",
 ];
 
 /** JSON-safe copy: bigints become decimal strings. */

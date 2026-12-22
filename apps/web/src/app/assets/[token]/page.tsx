@@ -3,12 +3,14 @@
 import {
   assetTokenAbi,
   countryByNumeric,
+  getDeployment,
   landAreaFromDecimals,
   placeNameBn,
+  reserveOracleAbi,
   SHARIAH_STRUCTURES,
   TAX_CATEGORIES,
 } from "@rwa/contracts";
-import { ArrowLeft, FileCheck2, MoonStar } from "lucide-react";
+import { ArrowLeft, FileCheck2, MoonStar, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -20,6 +22,7 @@ import { IncomeChart, NavChart } from "@/components/charts";
 import { InvestPanel } from "@/components/invest-panel";
 import { AddressTag, Badge, Card, CardHeader, Empty, Notice, Skeleton, Stat, Table, Td, TxLink } from "@/components/ui";
 import type { Asset } from "@/lib/api";
+import { CHAIN_ID } from "@/lib/env";
 import {
   countryName,
   digits,
@@ -31,7 +34,10 @@ import {
   formatTaka,
 } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
-import { useActivity, useAsset, useDistributions, useTransfers, useValuations } from "@/lib/queries";
+import { useActivity, useAsset, useDistributions, useOrderBook, useReserves, useTrades, useTransfers, useValuations } from "@/lib/queries";
+
+const deployment = getDeployment(CHAIN_ID);
+const isBond = (a: Asset) => a.maturityDate !== "0" || a.couponBps > 0;
 
 export default function AssetPage() {
   const { t } = useI18n();
@@ -115,6 +121,7 @@ function AssetView({
               </Badge>
             )}
             {a.paused && <Badge tone="rose">{t("status.paused")}</Badge>}
+            {a.marketHalted && <Badge tone="amber">{t("status.marketHalted")}</Badge>}
             {a.status !== 0 && <Badge tone="rose">{a.status === 1 ? t("status.suspended") : t("status.retired")}</Badge>}
           </div>
         </div>
@@ -154,12 +161,18 @@ function AssetView({
             />
           </Card>
 
+          {isBond(a) && <BondCard asset={a} nowSec={nowSec} />}
+
           <Card>
             <CardHeader title={t("asset.navHistory")} description={t("asset.navHistoryBody")} />
             <div className="p-4">
               {valuations.data?.length ? <NavChart data={valuations.data} /> : <Skeleton className="h-64" />}
             </div>
           </Card>
+
+          <MarketCard asset={a} />
+
+          <ReservesCard asset={a} />
 
           <Card>
             <CardHeader title={t("asset.distributions")} description={freq ? t("asset.distributionsBody", { freq }) : undefined} />
@@ -216,6 +229,8 @@ function AssetView({
           <InvestPanel asset={a} />
 
           <WithholdingCard asset={a} />
+
+          <PriceFeedCard asset={a} rounds={valuations.data?.length ?? 0} />
 
           {a.shariah && <ShariahCard shariah={a.shariah} />}
 
@@ -288,6 +303,214 @@ function AssetView({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Fixed income terms written into the token: face value, coupon, maturity and principal repaid. */
+function BondCard({ asset: a, nowSec }: { asset: Asset; nowSec: number }) {
+  const { t, tx } = useI18n();
+  const matured = useReadContract({ address: a.token, abi: assetTokenAbi, functionName: "isMatured" });
+  const maturity = Number(a.maturityDate);
+  const daysLeft = Math.max(0, Math.ceil((maturity - nowSec) / 86_400));
+  return (
+    <Card>
+      <CardHeader
+        title={t("bond.title")}
+        description={t("bond.body")}
+        action={matured.data ? <Badge tone="violet">{t("status.matured")}</Badge> : undefined}
+      />
+      <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-4">
+        <Stat label={t("bond.par")} value={formatTaka(a.parValue)} />
+        <Stat
+          label={t("bond.coupon")}
+          value={formatBps(a.couponBps)}
+          hint={
+            a.couponMonths
+              ? t("bond.couponValue", { rate: formatBps(a.couponBps), freq: tx(`couponFreq.${a.couponMonths}`, String(a.couponMonths)) })
+              : undefined
+          }
+        />
+        <Stat
+          label={t("bond.maturity")}
+          value={maturity ? formatDate(maturity) : "—"}
+          hint={maturity && !matured.data ? t("bond.remaining", { days: formatNumber(daysLeft) }) : undefined}
+        />
+        <Stat label={t("bond.repaid")} value={formatTaka(a.principalRepaid, { compact: true })} />
+      </div>
+      {!!matured.data && (
+        <div className="px-5 pb-5">
+          <Notice tone="violet">{t("bond.matured", { date: formatDate(maturity) })}</Notice>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** Investor-to-investor market: last price against NAV, the open order book and recent trades. */
+function MarketCard({ asset: a }: { asset: Asset }) {
+  const { t, tx } = useI18n();
+  const book = useOrderBook(a.token);
+  const trades = useTrades(a.token);
+  const nav = Number(a.navPerShare);
+  const last = a.lastTradePrice ? Number(a.lastTradePrice) : null;
+  const orders = book.data ?? [];
+  return (
+    <Card>
+      <CardHeader title={t("market.title")} description={t("market.body")} />
+      {a.marketHalted && (
+        <div className="px-5 pt-4">
+          <Notice tone="amber">{t("market.halted")}</Notice>
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3">
+        <Stat
+          label={t("market.lastPrice")}
+          value={last !== null ? formatTaka(a.lastTradePrice) : "—"}
+          hint={last !== null && nav ? t("market.premium", { pct: formatPct((last - nav) / nav) }) : t("market.noTrades")}
+        />
+        <Stat label={t("market.volume")} value={formatTaka(a.tradeVolume, { compact: true })} hint={t("market.tradeCount", { n: formatNumber(a.tradeCount) })} />
+        <Stat label={t("asset.navPerShare")} value={formatTaka(a.navPerShare)} hint={a.marketBandBps ? t("market.band", { pct: formatBps(a.marketBandBps, 0) }) : undefined} />
+      </div>
+      {orders.length ? (
+        <Table head={[t("th.side"), t("th.shares"), t("th.price"), t("th.expires")]}>
+          {orders.map((o) => (
+            <tr key={o.id}>
+              <Td>
+                <Badge tone={o.side === 0 ? "amber" : "teal"}>{tx(`side.${o.side}`, String(o.side))}</Badge>
+              </Td>
+              <Td className="tabular-nums">{formatShares(o.remaining)}</Td>
+              <Td className="tabular-nums">{formatTaka(o.price)}</Td>
+              <Td>{formatDate(o.expiresAt)}</Td>
+            </tr>
+          ))}
+        </Table>
+      ) : (
+        <p className="border-t border-slate-100 px-5 py-3 text-sm text-slate-500">{t("market.noOrders")}</p>
+      )}
+      {!!trades.data?.length && (
+        <>
+          <p className="border-t border-slate-100 px-5 pt-4 text-sm font-semibold text-slate-900">{t("market.trades")}</p>
+          <Table head={[t("th.date"), t("th.from"), t("th.to"), t("th.shares"), t("th.price"), t("th.tx")]}>
+            {trades.data.slice(0, 8).map((x) => (
+              <tr key={x.txHash + x.orderId}>
+                <Td>{formatDate(x.timestamp)}</Td>
+                <Td>
+                  <AddressTag address={x.seller} />
+                </Td>
+                <Td>
+                  <AddressTag address={x.buyer} />
+                </Td>
+                <Td className="tabular-nums">{formatShares(x.shares)}</Td>
+                <Td className="tabular-nums">{formatTaka(x.price)}</Td>
+                <Td>
+                  <TxLink hash={x.txHash} />
+                </Td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Reserves the trustee attests against the shares outstanding at NAV, and the policy new issues must meet. */
+function ReservesCard({ asset: a }: { asset: Asset }) {
+  const { t } = useI18n();
+  const history = useReserves(a.token);
+  const fresh = useReadContract({
+    address: deployment.reserveOracle,
+    abi: reserveOracleAbi,
+    functionName: "isFresh",
+    args: [a.token],
+    query: { enabled: !!deployment.reserveOracle && a.reserveAttestations > 0 },
+  });
+  const latest = history.data?.[0];
+  const undistributed = BigInt(a.incomeDeposited) - BigInt(a.incomeClaimed);
+  const policy =
+    a.reserveMinCoverageBps > 0
+      ? t("reserves.policy", { coverage: formatBps(a.reserveMinCoverageBps, 0), days: formatNumber(Math.round(Number(a.reserveMaxAge) / 86_400)) })
+      : t("reserves.noPolicy");
+  return (
+    <Card>
+      <CardHeader
+        title={t("reserves.title")}
+        description={t("reserves.body")}
+        action={
+          a.reserveAttestations > 0 && fresh.data !== undefined ? (
+            <Badge tone={fresh.data ? "teal" : "amber"}>{fresh.data ? t("reserves.fresh") : t("reserves.stale")}</Badge>
+          ) : undefined
+        }
+      />
+      {!latest ? (
+        <p className="px-5 py-4 text-sm text-slate-500">{t("reserves.none")}</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3">
+            <Stat label={t("reserves.attested")} value={formatTaka(latest.reserves, { compact: true })} hint={t("reserves.asOf", { date: formatDate(latest.asOf) })} />
+            <Stat label={t("reserves.owed")} value={formatTaka(latest.liabilities, { compact: true })} />
+            <Stat
+              label={t("reserves.coverage")}
+              value={latest.coverageBps !== null ? formatBps(latest.coverageBps, 1) : "—"}
+              hint={
+                <span className="inline-flex items-center gap-1">
+                  <ShieldCheck className="h-3 w-3" aria-hidden /> {t("reserves.attestor")} <AddressTag address={latest.attestor} />
+                </span>
+              }
+            />
+          </div>
+          {history.data!.length > 1 && (
+            <Table head={[t("th.date"), t("th.reserves"), t("th.owed"), t("th.coverage"), t("th.tx")]}>
+              {history.data!.slice(0, 6).map((r) => (
+                <tr key={r.round}>
+                  <Td>{formatDate(r.asOf)}</Td>
+                  <Td className="tabular-nums">{formatTaka(r.reserves, { compact: true })}</Td>
+                  <Td className="tabular-nums">{formatTaka(r.liabilities, { compact: true })}</Td>
+                  <Td className="tabular-nums">{r.coverageBps !== null ? formatBps(r.coverageBps, 1) : "—"}</Td>
+                  <Td>
+                    <TxLink hash={r.txHash} />
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          )}
+        </>
+      )}
+      <div className="space-y-1 border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
+        <p>{policy}</p>
+        {undistributed > 0n && <p>{t("reserves.income", { amount: formatTaka(undistributed) })}</p>}
+      </div>
+    </Card>
+  );
+}
+
+/** The Chainlink-compatible NAV feed and the valuation policy that keeps it current. */
+function PriceFeedCard({ asset: a, rounds }: { asset: Asset; rounds: number }) {
+  const { t } = useI18n();
+  const current = useReadContract({ address: a.token, abi: assetTokenAbi, functionName: "isValuationCurrent" });
+  const maxAge = Number(a.maxValuationAge ?? 0);
+  const validUntil = Number(a.valuationAt) + maxAge;
+  if (!a.navFeed) return null;
+  return (
+    <Card>
+      <CardHeader title={t("pricing.title")} description={t("pricing.body")} />
+      <dl className="divide-y divide-slate-100 text-sm">
+        <div className="flex justify-between gap-4 px-5 py-3">
+          <dt className="text-slate-500">{t("pricing.feed")}</dt>
+          <dd>
+            <AddressTag address={a.navFeed} />
+          </dd>
+        </div>
+        <Rule label={t("pricing.rounds")} value={formatNumber(rounds)} />
+        <Rule label={t("pricing.maxAge")} value={maxAge ? t("pricing.days", { days: formatNumber(Math.round(maxAge / 86_400)) }) : t("pricing.noLimit")} />
+        <Rule label={t("pricing.maxChange")} value={a.maxNavChangeBps ? formatBps(a.maxNavChangeBps, 0) : t("pricing.noLimit")} />
+      </dl>
+      {maxAge > 0 && current.data !== undefined && (
+        <p className={`border-t border-slate-100 px-5 py-3 text-xs ${current.data ? "text-teal-700" : "text-amber-700"}`}>
+          {current.data ? t("pricing.validUntil", { date: formatDate(validUntil) }) : t("pricing.staleSince", { date: formatDate(validUntil) })}
+        </p>
+      )}
+    </Card>
   );
 }
 

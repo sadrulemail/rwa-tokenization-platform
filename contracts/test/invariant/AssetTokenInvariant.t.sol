@@ -12,7 +12,8 @@ import {MockStablecoin} from "../../src/MockStablecoin.sol";
 import {BaseTest} from "../Base.t.sol";
 
 /// @dev Drives random sequences of subscriptions, transfers, redemptions, income deposits,
-///      claims, NAV updates and forced transfers across four verified investors.
+///      claims, automatic payouts, NAV updates, partial freezes and forced transfers across four
+///      verified investors.
 contract Handler is CommonBase, StdCheats, StdUtils {
     AssetToken internal token;
     IssuanceDesk internal desk;
@@ -87,8 +88,13 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         pendingRedemptions[index] = pendingRedemptions[pendingRedemptions.length - 1];
         pendingRedemptions.pop();
         IssuanceDesk.Request memory r = desk.getRequest(id);
+        // After a large NAV jump the treasury may not hold the payout; the officer rejects instead.
+        // Read everything first: vm.prank applies to the very next call, view calls included.
+        uint256 payout = (r.amount * token.navPerShare()) / 1e18;
+        bool payable_ =
+            approve && token.lockedBalance(r.account) >= r.amount && cash.balanceOf(treasury) >= payout;
         vm.prank(officer);
-        if (approve && token.lockedBalance(r.account) >= r.amount) {
+        if (payable_) {
             desk.approve(id);
         } else {
             desk.reject(id, "handler");
@@ -107,6 +113,32 @@ contract Handler is CommonBase, StdCheats, StdUtils {
         if (token.claimableIncome(investor) == 0) return;
         vm.prank(investor);
         token.claimIncome();
+    }
+
+    function payIncome(uint256 seed) external {
+        address[] memory batch = new address[](2);
+        batch[0] = _actor(seed);
+        batch[1] = _actor(seed >> 8);
+        vm.prank(treasury);
+        token.payIncome(batch);
+    }
+
+    function freezePartial(uint256 actorSeed, uint256 amount) external {
+        address investor = _actor(actorSeed);
+        uint256 free = token.freeBalanceOf(investor);
+        if (free == 0) return;
+        amount = bound(amount, 1, free);
+        vm.prank(officer);
+        token.freezePartialTokens(investor, amount);
+    }
+
+    function unfreezePartial(uint256 actorSeed, uint256 amount) external {
+        address investor = _actor(actorSeed);
+        uint256 frozen = token.getFrozenTokens(investor);
+        if (frozen == 0) return;
+        amount = bound(amount, 1, frozen);
+        vm.prank(officer);
+        token.unfreezePartialTokens(investor, amount);
     }
 
     function revalue(uint256 nav) external {
@@ -140,6 +172,11 @@ contract AssetTokenInvariantTest is BaseTest {
         handler = new Handler(token, desk, cash, officer, valuator, treasury, actors);
         targetContract(address(handler));
 
+        // The treasury doubles as paying agent here so the handler can push payouts.
+        bytes32 payingAgent = token.PAYING_AGENT_ROLE();
+        vm.prank(admin);
+        token.grantRole(payingAgent, treasury);
+
         // Withhold tax at different rates so claims exercise the tax path.
         uint16[8] memory rates = [uint16(2250), 1500, 2250, 2000, 3000, 2500, 2000, 0];
         vm.startPrank(admin);
@@ -169,9 +206,10 @@ contract AssetTokenInvariantTest is BaseTest {
         assertEq(holders, token.holderCount());
     }
 
-    function invariant_LockedNeverExceedsBalance() public view {
+    function invariant_LockedAndFrozenNeverExceedBalance() public view {
         for (uint256 i = 0; i < actors.length; ++i) {
-            assertLe(token.lockedBalance(actors[i]), token.balanceOf(actors[i]));
+            address a = actors[i];
+            assertLe(token.lockedBalance(a) + token.getFrozenTokens(a), token.balanceOf(a));
         }
     }
 

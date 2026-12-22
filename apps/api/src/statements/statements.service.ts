@@ -11,6 +11,9 @@ const LINE_LABEL: Record<string, string> = {
   ALLOCATION: "Allocation",
   ISSUANCE: "Issuance",
   REDEMPTION: "Redemption",
+  MATURITY: "Repaid at maturity",
+  MARKET_BUY: "Market purchase",
+  MARKET_SELL: "Market sale",
   TRANSFER_IN: "Transfer in",
   TRANSFER_OUT: "Transfer out",
   INCOME_EARNED: "Income earned",
@@ -23,11 +26,14 @@ export class StatementsService {
   constructor(private readonly market: MarketService) {}
 
   async build(wallet: string, from: number, to: number): Promise<Statement> {
-    const [transfers, claims, settlements] = await Promise.all([
+    const [transfers, claims, settlements, trades, repayments] = await Promise.all([
       this.market.walletTransfers(wallet),
       this.market.walletClaims(wallet),
       this.market.walletSettlements(wallet),
+      this.market.walletTrades(wallet),
+      this.market.walletMaturityRepayments(wallet),
     ]);
+    const me = wallet.toLowerCase();
     const tokens = [...new Set([...transfers.map((t) => t.token), ...claims.map((c) => c.token)])];
     const [assets, distributions, valuations] = tokens.length
       ? await Promise.all([
@@ -80,6 +86,11 @@ export class StatementsService {
         kind: s.kind as 0 | 1 | 2,
         cash: s.kind === 0 ? BigInt(s.amount) : s.kind === 1 ? BigInt(s.settled ?? 0) : 0n,
       })),
+      trades: trades.map((t) => {
+        const side = t.buyer === me ? ("BUY" as const) : ("SELL" as const);
+        return { txHash: t.txHash, side, cash: side === "BUY" ? BigInt(t.value) : BigInt(t.value) - BigInt(t.fee) };
+      }),
+      repayments: repayments.map((r) => ({ txHash: r.txHash, token: r.token, cash: BigInt(r.payout ?? 0) })),
     });
   }
 

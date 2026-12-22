@@ -3,15 +3,19 @@ pragma solidity 0.8.28;
 
 import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 import {AssetCompliance} from "./AssetCompliance.sol";
 import {AssetRegistry} from "./AssetRegistry.sol";
 import {AssetToken} from "./AssetToken.sol";
+import {NavFeed} from "./NavFeed.sol";
 import {IAssetCompliance} from "./interfaces/IAssetCompliance.sol";
+import {IAssetToken} from "./interfaces/IAssetToken.sol";
 
 /// @title AssetFactory
 /// @notice Tokenizes a new asset in one transaction: clones a share token and its compliance
-///         module, mints the deed to the custodian and wires every operator role.
+///         module, deploys its Chainlink-compatible NAV feed, mints the deed to the custodian and
+///         wires every operator role.
 contract AssetFactory is AccessControl {
     bytes32 public constant ASSET_MANAGER_ROLE = keccak256("ASSET_MANAGER_ROLE");
 
@@ -39,6 +43,7 @@ contract AssetFactory is AccessControl {
         bytes32 valuationReportHash;
         IAssetCompliance.Rules rules;
         uint16[] blockedCountries;
+        IAssetToken.Terms terms; // bonds and notes: par, coupon and maturity; zero otherwise
     }
 
     address public immutable tokenImplementation;
@@ -46,9 +51,12 @@ contract AssetFactory is AccessControl {
     AssetRegistry public immutable assetRegistry;
     address public immutable identityRegistry;
     address public immutable settlementToken;
+    uint8 private immutable _settlementDecimals;
 
     Operators private _operators;
     address[] private _assets;
+    /// @notice NAV price feed (AggregatorV3) of each asset token.
+    mapping(address token => address) public navFeedOf;
 
     /// @notice Tax collector and withholding rates (basis points per tax category) for new assets.
     ///         Each asset's admin can change its own rates later, for example by income type.
@@ -63,6 +71,7 @@ contract AssetFactory is AccessControl {
         string name,
         string symbol
     );
+    event NavFeedDeployed(address indexed token, address indexed feed);
     event OperatorsUpdated(Operators operators);
     event TaxDefaultsUpdated(address indexed taxCollector, uint16[8] withholdingBps);
 
@@ -89,6 +98,7 @@ contract AssetFactory is AccessControl {
         assetRegistry = AssetRegistry(assetRegistry_);
         identityRegistry = identityRegistry_;
         settlementToken = settlementToken_;
+        _settlementDecimals = IERC20Metadata(settlementToken_).decimals();
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
         _setOperators(operators_);
     }
@@ -102,6 +112,10 @@ contract AssetFactory is AccessControl {
         compliance = Clones.clone(complianceImplementation);
         Operators memory ops = _operators;
         _assets.push(token);
+        // The feed only stores the token address, so it can be deployed before the token is set up.
+        address feed =
+            address(new NavFeed(token, _settlementDecimals, string.concat(p.symbol, " NAV per share")));
+        navFeedOf[token] = feed;
 
         assetId = assetRegistry.registerAsset(
             ops.custodian,
@@ -123,6 +137,7 @@ contract AssetFactory is AccessControl {
 
         // slither-disable-next-line reentrancy-events (calls go only to the registry and fresh clones)
         emit AssetCreated(assetId, token, compliance, p.assetClass, p.name, p.symbol);
+        emit NavFeedDeployed(token, feed);
     }
 
     function setOperators(Operators calldata operators_) external onlyRole(DEFAULT_ADMIN_ROLE) {
@@ -140,7 +155,7 @@ contract AssetFactory is AccessControl {
     {
         bool any = false;
         for (uint8 i = 0; i < 8; ++i) {
-            if (withholdingBps[i] > 5_000) revert WithholdingTooHigh(i, withholdingBps[i]);
+            if (withholdingBps[i] > 5000) revert WithholdingTooHigh(i, withholdingBps[i]);
             any = any || withholdingBps[i] != 0;
         }
         if (any && taxCollector == address(0)) revert TaxCollectorNotSet();
@@ -188,7 +203,8 @@ contract AssetFactory is AccessControl {
             valuator: ops.valuator,
             distributor: ops.distributor,
             taxCollector: defaultTaxCollector,
-            withholdingBps: _defaultWithholdingBps
+            withholdingBps: _defaultWithholdingBps,
+            terms: p.terms
         });
     }
 

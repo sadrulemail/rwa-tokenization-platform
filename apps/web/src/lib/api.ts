@@ -96,6 +96,81 @@ export type Asset = {
   highlightsBn: string[] | null;
   shariah: ShariahDetails | null;
   property: PropertyRecord | null;
+  /** Bond or note terms; "0" maturity for perpetual assets. */
+  maturityDate: string;
+  couponBps: number;
+  couponMonths: number;
+  parValue: string;
+  principalRepaid: string;
+  /** Chainlink-compatible NAV feed; the valuation policy ("0" = not enforced). */
+  navFeed: string | null;
+  maxValuationAge: string;
+  maxNavChangeBps: number;
+  redemptionClosed: boolean;
+  redemptionFeeBps: number;
+  redemptionNotice: string;
+  redemptionFees: string;
+  /** Latest attested reserves; null until the trustee attests. */
+  reserves: string | null;
+  reservesAsOf: string | null;
+  reserveAttestations: number;
+  reserveMaxAge: string;
+  reserveMinCoverageBps: number;
+  coverageBps: number | null;
+  marketHalted: boolean;
+  marketBandBps: number;
+  lastTradePrice: string | null;
+  lastTradeAt: string | null;
+  tradeCount: number;
+  tradeVolume: string;
+};
+
+export type ReserveAttestation = {
+  round: string;
+  reserves: string;
+  asOf: string;
+  reportHash: string;
+  attestor: string;
+  liabilities: string;
+  coverageBps: number | null;
+  timestamp: string;
+  txHash: string;
+};
+
+export type BookOrder = {
+  id: string;
+  side: 0 | 1;
+  maker: string;
+  shares: string;
+  filled: string;
+  remaining: string;
+  price: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
+export type Trade = {
+  orderId: string;
+  seller: string;
+  buyer: string;
+  shares: string;
+  price: string;
+  value: string;
+  fee: string;
+  timestamp: string;
+  txHash: string;
+};
+
+export type PayoutStatus = {
+  payingAgent: string;
+  intervalSeconds: number;
+  lastRun: {
+    startedAt: string;
+    finishedAt: string;
+    error: string | null;
+    assets: { token: string; symbol: string; accounts: number; gross: string; txHashes: string[] }[];
+  } | null;
+  assets: { token: `0x${string}`; symbol: string; enabled: boolean; accountsDue: number; due: string }[];
 };
 
 export type ShariahDetails = { structure: string; board: string; certificateRef: string | null };
@@ -125,6 +200,8 @@ export type Summary = {
   investors: number;
   pendingRequests: number;
   transfers: number;
+  openOrders: number;
+  trades: number;
 };
 
 export type Valuation = {
@@ -159,6 +236,8 @@ export type Holder = {
   balance: string;
   locked: string;
   frozen: boolean;
+  /** Shares held back by the transfer agent (lien, court order); they still earn income. */
+  frozenTokens: string;
   incomeClaimed: string;
   taxWithheld: string;
   firstAcquiredAt: string | null;
@@ -193,6 +272,8 @@ export type DeskRequest = {
   amount: string;
   minimumOut: string;
   settled: string | null;
+  /** Exit fee withheld from a redemption payout. */
+  fee: string | null;
   reason: string | null;
   decidedBy: string | null;
   createdAt: string;
@@ -213,16 +294,41 @@ export type Portfolio = {
     balance: string;
     locked: string;
     frozen: boolean;
+    frozenTokens: string;
     incomeClaimed: string;
     taxWithheld: string;
     navPerShare: string;
     valuationAt: string;
+    maturityDate: string;
+    parValue: string;
     value: string;
     firstAcquiredAt: string | null;
   }[];
   identity: { registered: boolean; country: number; tier: number; taxCategory: number; expiresAt: string } | null;
   /** `amount` is the gross income; `tax` the part deducted at source. */
-  claims: { token: string; symbol: string; amount: string; tax: string; timestamp: string; txHash: string }[];
+  claims: {
+    token: string;
+    symbol: string;
+    amount: string;
+    tax: string;
+    /** Paid to the wallet by the paying agent rather than claimed by the investor. */
+    automatic: boolean;
+    timestamp: string;
+    txHash: string;
+  }[];
+  orders: {
+    id: string;
+    side: 0 | 1;
+    status: number;
+    token: `0x${string}`;
+    symbol: string;
+    shares: string;
+    filled: string;
+    price: string;
+    expiresAt: string;
+    createdAt: string;
+  }[];
+  trades: (Trade & { token: `0x${string}`; symbol: string; direction: "BUY" | "SELL" })[];
 };
 
 export type ScreeningCheck = { name: string; result: "CLEAR" | "REVIEW" | "FAIL"; detail: string };
@@ -334,6 +440,9 @@ export type StatementLineType =
   | "ALLOCATION"
   | "ISSUANCE"
   | "REDEMPTION"
+  | "MATURITY"
+  | "MARKET_BUY"
+  | "MARKET_SELL"
   | "TRANSFER_IN"
   | "TRANSFER_OUT"
   | "INCOME_EARNED"

@@ -48,6 +48,15 @@ export class MarketService {
              a.income_deposited::text, a.income_claimed::text, a.tax_withheld::text, a.distribution_count,
              a.created_at::text, a.created_tx,
              floor(a.total_supply * a.nav_per_share / 1e18)::numeric(78,0)::text AS market_value,
+             a.maturity_date::text, a.coupon_bps, a.coupon_months, a.par_value::text, a.principal_repaid::text,
+             a.nav_feed, a.max_valuation_age::text, a.max_nav_change_bps,
+             a.redemption_closed, a.redemption_fee_bps, a.redemption_notice::text, a.redemption_fees::text,
+             a.reserves::text, a.reserves_as_of::text, a.reserve_attestations, a.reserve_max_age::text,
+             a.reserve_min_coverage_bps,
+             CASE WHEN a.reserves IS NULL OR a.total_supply = 0 THEN NULL
+                  ELSE floor(a.reserves * 10000 / (a.total_supply * a.nav_per_share / 1e18))::int END AS coverage_bps,
+             a.market_halted, a.market_band_bps, a.last_trade_price::text, a.last_trade_at::text, a.trade_count,
+             a.trade_volume::text,
              p.id AS profile_id, p.location, p.description, p.highlights, p.documents,
              p.target_yield_bps, p.distribution_frequency, p.name_bn, p.location_bn, p.description_bn,
              p.highlights_bn, p.shariah, p.property,
@@ -75,7 +84,9 @@ export class MarketService {
     const [counts] = await this.rows<Record<string, number>>(`
       SELECT (SELECT count(*)::int FROM ${this.s}.investor WHERE registered) AS investors,
              (SELECT count(*)::int FROM ${this.s}.desk_request WHERE status = 0) AS pending_requests,
-             (SELECT count(*)::int FROM ${this.s}.share_transfer) AS transfers`);
+             (SELECT count(*)::int FROM ${this.s}.share_transfer) AS transfers,
+             (SELECT count(*)::int FROM ${this.s}.market_order WHERE status = 0) AS open_orders,
+             (SELECT count(*)::int FROM ${this.s}.trade) AS trades`);
     return { ...totals, ...counts };
   }
 
@@ -105,6 +116,60 @@ export class MarketService {
     );
   }
 
+  /** Trustee attestations of the reserves behind an asset, newest first. */
+  reserves(token: string) {
+    return this.rows(
+      `SELECT round::text, reserves::text, as_of::text, report_hash, attestor, liabilities::text, coverage_bps,
+              timestamp::text, tx_hash
+         FROM ${this.s}.reserve_attestation WHERE token = $1 ORDER BY round DESC`,
+      [token.toLowerCase()],
+    );
+  }
+
+  /** Open orders that have not expired at `now`, best prices first, for the order book. */
+  orderBook(token: string, now: number) {
+    return this.rows(
+      `SELECT o.id::text, o.side, o.maker, o.shares::text, o.filled::text, (o.shares - o.filled)::text AS remaining,
+              o.price::text, o.expires_at::text, o.created_at::text
+         FROM ${this.s}.market_order o
+        WHERE o.token = $1 AND o.status = 0 AND o.expires_at > $2
+        ORDER BY o.side, CASE WHEN o.side = 0 THEN o.price END ASC, CASE WHEN o.side = 1 THEN o.price END DESC, o.id`,
+      [token.toLowerCase(), now],
+    );
+  }
+
+  trades(token: string, limit: number) {
+    return this.rows(
+      `SELECT order_id::text, seller, buyer, shares::text, price::text, value::text, fee::text, timestamp::text, tx_hash
+         FROM ${this.s}.trade WHERE token = $1 ORDER BY timestamp DESC, id DESC LIMIT $2`,
+      [token.toLowerCase(), limit],
+    );
+  }
+
+  /** Automatic payout runs for an asset. */
+  payouts(token: string) {
+    return this.rows(
+      `SELECT paying_agent, accounts, gross::text, tax::text, timestamp::text, tx_hash
+         FROM ${this.s}.income_payout WHERE token = $1 ORDER BY timestamp DESC LIMIT 100`,
+      [token.toLowerCase()],
+    );
+  }
+
+  /** Wallets that may have income waiting on an asset: every holder, past or present, not frozen. */
+  payoutCandidates(token: string) {
+    return this.rows<{ account: `0x${string}` }>(
+      `SELECT account FROM ${this.s}.holding WHERE token = $1 AND NOT frozen ORDER BY account`,
+      [token.toLowerCase()],
+    );
+  }
+
+  /** Listed assets that are not paused, for the payout run. */
+  payableAssets() {
+    return this.rows<{ token: `0x${string}`; symbol: string }>(
+      `SELECT token, symbol FROM ${this.s}.asset WHERE status = 0 AND NOT paused ORDER BY asset_id`,
+    );
+  }
+
   transfers(token: string, limit: number) {
     return this.rows(
       `SELECT id, from_account, to_account, amount::text, kind, timestamp::text, tx_hash
@@ -115,7 +180,7 @@ export class MarketService {
 
   holders(token: string) {
     return this.rows(
-      `SELECT h.account, h.balance::text, h.locked::text, h.frozen, h.income_claimed::text,
+      `SELECT h.account, h.balance::text, h.locked::text, h.frozen, h.frozen_tokens::text, h.income_claimed::text,
               h.tax_withheld::text, h.first_acquired_at::text, i.country, i.tier, i.tax_category,
               i.expires_at::text, i.registered
          FROM ${this.s}.holding h
@@ -156,7 +221,7 @@ export class MarketService {
     if (params.token) where.push(`r.token = $${args.push(params.token.toLowerCase())}`);
     return this.rows(
       `SELECT r.id::text, r.kind, r.status, r.token, r.account, r.requested_by, r.amount::text,
-              r.minimum_out::text, r.settled::text, r.reason, r.decided_by, r.created_at::text,
+              r.minimum_out::text, r.settled::text, r.fee::text, r.reason, r.decided_by, r.created_at::text,
               r.decided_at::text, r.created_tx, r.decided_tx, a.name AS asset_name, a.symbol,
               a.nav_per_share::text
          FROM ${this.s}.desk_request r
@@ -170,7 +235,8 @@ export class MarketService {
   async portfolio(wallet: string) {
     const holdings = await this.rows(
       `SELECT h.token, a.name, a.symbol, a.asset_class, h.balance::text, h.locked::text, h.frozen,
-              h.income_claimed::text, h.tax_withheld::text, a.nav_per_share::text, a.valuation_at::text,
+              h.frozen_tokens::text, h.income_claimed::text, h.tax_withheld::text, a.nav_per_share::text,
+              a.valuation_at::text, a.maturity_date::text, a.par_value::text,
               floor(h.balance * a.nav_per_share / 1e18)::numeric(78,0)::text AS value,
               h.first_acquired_at::text
          FROM ${this.s}.holding h JOIN ${this.s}.asset a ON a.token = h.token
@@ -183,12 +249,27 @@ export class MarketService {
       [wallet.toLowerCase()],
     );
     const claims = await this.rows(
-      `SELECT c.token, a.symbol, c.amount::text, c.tax::text, c.timestamp::text, c.tx_hash
+      `SELECT c.token, a.symbol, c.amount::text, c.tax::text, c.automatic, c.timestamp::text, c.tx_hash
          FROM ${this.s}.income_claim c JOIN ${this.s}.asset a ON a.token = c.token
         WHERE c.account = $1 ORDER BY c.timestamp DESC LIMIT 50`,
       [wallet.toLowerCase()],
     );
-    return { holdings, identity: identity ?? null, claims };
+    const orders = await this.rows(
+      `SELECT o.id::text, o.side, o.status, o.token, a.symbol, o.shares::text, o.filled::text, o.price::text,
+              o.expires_at::text, o.created_at::text
+         FROM ${this.s}.market_order o JOIN ${this.s}.asset a ON a.token = o.token
+        WHERE o.maker = $1 AND o.status = 0 ORDER BY o.id DESC`,
+      [wallet.toLowerCase()],
+    );
+    const trades = await this.rows(
+      `SELECT t.order_id::text, t.token, a.symbol, t.seller, t.buyer, t.shares::text, t.price::text,
+              t.value::text, t.fee::text, t.timestamp::text, t.tx_hash,
+              CASE WHEN t.seller = $1 THEN 'SELL' ELSE 'BUY' END AS direction
+         FROM ${this.s}.trade t JOIN ${this.s}.asset a ON a.token = t.token
+        WHERE t.seller = $1 OR t.buyer = $1 ORDER BY t.timestamp DESC LIMIT 50`,
+      [wallet.toLowerCase()],
+    );
+    return { holdings, identity: identity ?? null, claims, orders, trades };
   }
 
   async pendingKyc(): Promise<number> {
@@ -351,6 +432,24 @@ export class MarketService {
     );
   }
 
+  /** Secondary-market trades of a wallet, with the cash each one moved. */
+  walletTrades(wallet: string) {
+    return this.rows<{ txHash: string; seller: string; buyer: string; shares: string; value: string; fee: string }>(
+      `SELECT tx_hash, seller, buyer, shares::text, value::text, fee::text FROM ${this.s}.trade
+        WHERE seller = $1 OR buyer = $1`,
+      [wallet.toLowerCase()],
+    );
+  }
+
+  /** Principal a wallet was repaid at maturity, by transaction. */
+  walletMaturityRepayments(wallet: string) {
+    return this.rows<{ txHash: string; token: string; shares: string; payout: string }>(
+      `SELECT tx_hash, token, data->>'shares' AS shares, data->>'payout' AS payout FROM ${this.s}.activity
+        WHERE event = 'MaturityRedeemed' AND account = $1`,
+      [wallet.toLowerCase()],
+    );
+  }
+
   /** Approved desk requests for a wallet, with the cash each one settled. */
   walletSettlements(wallet: string) {
     return this.rows<{ decidedTx: string; kind: number; amount: string; settled: string }>(
@@ -418,12 +517,42 @@ export class MarketService {
       amount: string;
       tax: string;
       taxCategory: number;
+      automatic: boolean;
       txHash: string;
     }>(
-      `SELECT c.timestamp::text, a.symbol, c.account, c.amount::text, c.tax::text, c.tax_category, c.tx_hash
+      `SELECT c.timestamp::text, a.symbol, c.account, c.amount::text, c.tax::text, c.tax_category, c.automatic,
+              c.tx_hash
          FROM ${this.s}.income_claim c
          JOIN ${this.s}.asset a ON a.token = c.token
         ${where} ORDER BY c.timestamp, c.id`,
+      args,
+    );
+  }
+
+  /** Secondary-market trades for reports. */
+  tradeReport(params: Window) {
+    const { where, args } = windowFilter("t.token", "t.timestamp", params);
+    return this.rows<{
+      timestamp: string;
+      symbol: string;
+      orderId: string;
+      seller: string;
+      buyer: string;
+      shares: string;
+      price: string;
+      value: string;
+      fee: string;
+      navPerShare: string | null;
+      txHash: string;
+    }>(
+      `SELECT t.timestamp::text, a.symbol, t.order_id::text, t.seller, t.buyer, t.shares::text, t.price::text,
+              t.value::text, t.fee::text, nav.nav_per_share::text, t.tx_hash
+         FROM ${this.s}.trade t JOIN ${this.s}.asset a ON a.token = t.token
+         LEFT JOIN LATERAL (
+           SELECT v.nav_per_share FROM ${this.s}.valuation v
+            WHERE v.token = t.token AND v.timestamp <= t.timestamp ORDER BY v.timestamp DESC, v.block_number DESC LIMIT 1
+         ) nav ON true
+        ${where} ORDER BY t.timestamp, t.id`,
       args,
     );
   }
@@ -441,6 +570,7 @@ export class MarketService {
       amount: string;
       minimumOut: string;
       settled: string | null;
+      fee: string | null;
       reason: string | null;
       decidedBy: string | null;
       createdAt: string;
@@ -449,7 +579,7 @@ export class MarketService {
       decidedTx: string | null;
     }>(
       `SELECT r.id::text, r.kind, r.status, a.symbol, r.account, r.requested_by, r.amount::text,
-              r.minimum_out::text, r.settled::text, r.reason, r.decided_by, r.created_at::text,
+              r.minimum_out::text, r.settled::text, r.fee::text, r.reason, r.decided_by, r.created_at::text,
               r.decided_at::text, r.created_tx, r.decided_tx
          FROM ${this.s}.desk_request r JOIN ${this.s}.asset a ON a.token = r.token
         ${where} ORDER BY r.id`,

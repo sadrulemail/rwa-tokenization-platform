@@ -27,6 +27,8 @@ export type AppConfig = {
   /** Legal name and e-TIN of the operator, printed on tax deduction certificates as the payer. */
   operatorName: string;
   operatorTin: string;
+  /** Seconds between automatic income payout runs; 0 turns the scheduler off (runs on request only). */
+  payoutIntervalSeconds: number;
 };
 
 /**
@@ -76,5 +78,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     apiDocs: (env.API_DOCS?.trim() || (production ? "false" : "true")) === "true",
     operatorName: env.OPERATOR_NAME?.trim() || "RWA Tokenization Platform",
     operatorTin: env.OPERATOR_TIN?.trim() || "",
+    payoutIntervalSeconds: Number(env.PAYOUT_INTERVAL_SECONDS?.trim() || 300),
   };
 }

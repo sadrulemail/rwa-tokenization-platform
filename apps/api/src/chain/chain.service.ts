@@ -1,5 +1,12 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
-import { type Deployment, getDeployment, identityRegistryAbi, assetRegistryAbi } from "@rwa/contracts";
+import {
+  assetRegistryAbi,
+  assetTokenAbi,
+  type Deployment,
+  getDeployment,
+  identityRegistryAbi,
+  ROLES,
+} from "@rwa/contracts";
 import {
   type Address,
   type Chain,
@@ -24,7 +31,11 @@ const KNOWN_CHAINS: Record<number, Chain> = {
   [polygonAmoy.id]: polygonAmoy,
 };
 
-/** viem clients, contract addresses and the KYC registrar wallet. */
+/**
+ * viem clients, contract addresses and the platform service wallet. The wallet registers investors
+ * in the identity registry and, on assets that grant it PAYING_AGENT_ROLE, pays income out.
+ * Its transactions are sent one at a time so concurrent requests never reuse a nonce.
+ */
 @Injectable()
 export class ChainService {
   private readonly logger = new Logger(ChainService.name);
@@ -32,6 +43,7 @@ export class ChainService {
   readonly deployment: Deployment;
   readonly publicClient: PublicClient;
   private readonly registrar: WalletClient;
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.chain =
@@ -68,16 +80,16 @@ export class ChainService {
       args: [wallet],
     });
     const functionName = current.registered ? "updateInvestor" : "registerInvestor";
-    const hash = await this.registrar.writeContract({
-      address: registry,
-      abi: identityRegistryAbi,
-      functionName,
-      args: [wallet, country, tier, expiry],
-      account: this.registrar.account!,
-      chain: this.chain,
-    });
-    await this.waitFor(hash);
-    return hash;
+    return this.send(() =>
+      this.registrar.writeContract({
+        address: registry,
+        abi: identityRegistryAbi,
+        functionName,
+        args: [wallet, country, tier, expiry],
+        account: this.registrar.account!,
+        chain: this.chain,
+      }),
+    );
   }
 
   /**
@@ -85,16 +97,16 @@ export class ChainService {
    * reads it when the investor claims income. The wallet must be registered first.
    */
   async setTaxCategory(wallet: Address, category: number): Promise<Hex> {
-    const hash = await this.registrar.writeContract({
-      address: this.deployment.identityRegistry,
-      abi: identityRegistryAbi,
-      functionName: "setTaxCategory",
-      args: [wallet, category],
-      account: this.registrar.account!,
-      chain: this.chain,
-    });
-    await this.waitFor(hash);
-    return hash;
+    return this.send(() =>
+      this.registrar.writeContract({
+        address: this.deployment.identityRegistry,
+        abi: identityRegistryAbi,
+        functionName: "setTaxCategory",
+        args: [wallet, category],
+        account: this.registrar.account!,
+        chain: this.chain,
+      }),
+    );
   }
 
   async taxCategoryOf(wallet: Address): Promise<number> {
@@ -107,16 +119,56 @@ export class ChainService {
   }
 
   async revokeInvestor(wallet: Address): Promise<Hex> {
-    const hash = await this.registrar.writeContract({
-      address: this.deployment.identityRegistry,
-      abi: identityRegistryAbi,
-      functionName: "revokeInvestor",
-      args: [wallet],
-      account: this.registrar.account!,
-      chain: this.chain,
+    return this.send(() =>
+      this.registrar.writeContract({
+        address: this.deployment.identityRegistry,
+        abi: identityRegistryAbi,
+        functionName: "revokeInvestor",
+        args: [wallet],
+        account: this.registrar.account!,
+        chain: this.chain,
+      }),
+    );
+  }
+
+  // ---- Automatic income payouts --------------------------------------------------------------
+
+  /** True when the asset has turned automatic payouts on by granting this wallet PAYING_AGENT_ROLE. */
+  async isPayingAgent(token: Address): Promise<boolean> {
+    return this.publicClient.readContract({
+      address: token,
+      abi: assetTokenAbi,
+      functionName: "hasRole",
+      args: [ROLES.PAYING_AGENT, this.registrarAddress],
     });
-    await this.waitFor(hash);
-    return hash;
+  }
+
+  /** Income each wallet could claim from the asset now, gross of tax. */
+  async claimable(token: Address, wallets: Address[]): Promise<bigint[]> {
+    return Promise.all(
+      wallets.map((wallet) =>
+        this.publicClient.readContract({
+          address: token,
+          abi: assetTokenAbi,
+          functionName: "claimableIncome",
+          args: [wallet],
+        }),
+      ),
+    );
+  }
+
+  /** Pays every listed holder's income, less tax withheld, straight to their wallet. */
+  async payIncome(token: Address, wallets: Address[]): Promise<Hex> {
+    return this.send(() =>
+      this.registrar.writeContract({
+        address: token,
+        abi: assetTokenAbi,
+        functionName: "payIncome",
+        args: [wallets],
+        account: this.registrar.account!,
+        chain: this.chain,
+      }),
+    );
   }
 
   /** Latest block time; on a back-dated local chain this differs from the wall clock. */
@@ -137,7 +189,15 @@ export class ChainService {
   /** True for platform contracts and listed asset tokens. */
   async isPlatformContract(address: Address): Promise<boolean> {
     const d = this.deployment;
-    const fixed = [d.identityRegistry, d.assetRegistry, d.issuanceDesk, d.assetFactory, d.settlementToken];
+    const fixed = [
+      d.identityRegistry,
+      d.assetRegistry,
+      d.issuanceDesk,
+      d.assetFactory,
+      d.settlementToken,
+      d.reserveOracle,
+      d.secondaryMarket,
+    ].filter(Boolean);
     if (fixed.some((a) => a.toLowerCase() === address.toLowerCase())) return true;
     const assetId = await this.publicClient.readContract({
       address: d.assetRegistry,
@@ -146,6 +206,17 @@ export class ChainService {
       args: [getAddress(address)],
     });
     return assetId !== 0n;
+  }
+
+  /** Sends one service-wallet transaction after the previous one is mined, then waits for its receipt. */
+  private send(write: () => Promise<Hex>): Promise<Hex> {
+    const next = this.writeQueue.then(async () => {
+      const hash = await write();
+      await this.waitFor(hash);
+      return hash;
+    });
+    this.writeQueue = next.catch(() => undefined);
+    return next;
   }
 
   private async waitFor(hash: Hex) {

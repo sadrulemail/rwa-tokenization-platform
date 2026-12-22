@@ -69,7 +69,7 @@ contract AssetCompliance is AccessControlUpgradeable, IAssetCompliance {
     /// @inheritdoc IAssetCompliance
     /// @dev Called by the token before balances change. Burns are always allowed here; the token
     ///      itself controls who may burn.
-    function checkTransfer(address from, address to, uint256 amount) external view returns (uint8) {
+    function checkTransfer(address from, address to, uint256 amount) public view returns (uint8) {
         if (to == address(0)) return TransferCode.OK;
         bool isMint = from == address(0);
         if (!isMint && block.timestamp < _rules.lockupUntil) return TransferCode.LOCKUP_ACTIVE;
@@ -93,6 +93,11 @@ contract AssetCompliance is AccessControlUpgradeable, IAssetCompliance {
             }
         }
         return TransferCode.OK;
+    }
+
+    /// @notice ERC-3643 compliance check: true when the rules allow the movement.
+    function canTransfer(address from, address to, uint256 amount) external view returns (bool) {
+        return checkTransfer(from, to, amount) == TransferCode.OK;
     }
 
     function _setRules(Rules calldata rules_) private {

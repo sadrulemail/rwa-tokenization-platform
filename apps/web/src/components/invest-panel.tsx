@@ -7,7 +7,11 @@ import {
   identityRegistryAbi,
   issuanceDeskAbi,
   mockStablecoinAbi,
+  RESERVE_CODES,
+  reserveOracleAbi,
+  ROLES,
   TRANSFER_CODES,
+  type OnchainAuditAction,
 } from "@rwa/contracts";
 import Link from "next/link";
 import { useMemo, useState } from "react";
@@ -16,16 +20,17 @@ import { useAccount, useReadContract, useReadContracts } from "wagmi";
 
 import type { Asset } from "@/lib/api";
 import { CHAIN_ID } from "@/lib/env";
-import { formatBps, formatShares, formatTaka, parseAmount, payoutFor, SHARES, sharesFor, TAKA } from "@/lib/format";
+import { digits, formatBps, formatDate, formatShares, formatTaka, parseAmount, payoutFor, SHARES, sharesFor, TAKA } from "@/lib/format";
 import { useI18n } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useTx } from "@/lib/tx";
+import { TradePanel } from "./trade-panel";
 import { Button, Card, Field, Input, Notice, Tabs } from "./ui";
 
 const deployment = getDeployment(CHAIN_ID);
 const SLIPPAGE_BPS = 100n; // investor accepts up to 1% NAV movement before approval
 
-type Tab = "subscribe" | "redeem" | "transfer" | "income";
+type Tab = "subscribe" | "redeem" | "trade" | "transfer" | "income";
 
 export function InvestPanel({ asset }: { asset: Asset }) {
   const { t, tx: text } = useI18n();
@@ -49,12 +54,49 @@ export function InvestPanel({ asset }: { asset: Asset }) {
           { address: deployment.identityRegistry, abi: identityRegistryAbi, functionName: "isVerified", args: [address] },
           { address: token, abi: assetTokenAbi, functionName: "previewClaim", args: [address] },
           { address: token, abi: assetTokenAbi, functionName: "withholdingRateOf", args: [address] },
+          { address: token, abi: assetTokenAbi, functionName: "getFrozenTokens", args: [address] },
+          { address: token, abi: assetTokenAbi, functionName: "isFrozen", args: [address] },
+          { address: token, abi: assetTokenAbi, functionName: "isMatured" },
+          { address: token, abi: assetTokenAbi, functionName: "isValuationCurrent" },
+          { address: token, abi: assetTokenAbi, functionName: "hasRole", args: [ROLES.PAYING_AGENT, deployment.roles.payingAgent] },
         ]
       : [],
   });
-  const [cashBalance = 0n, allowance = 0n, shareBalance = 0n, freeShares = 0n, claimable = 0n, verified = false, preview, rateBps = 0] =
-    (reads.data ?? []) as [bigint, bigint, bigint, bigint, bigint, boolean, readonly [bigint, bigint, bigint] | undefined, number];
+  const [
+    cashBalance = 0n,
+    allowance = 0n,
+    shareBalance = 0n,
+    freeShares = 0n,
+    claimable = 0n,
+    verified = false,
+    preview,
+    rateBps = 0,
+    frozenShares = 0n,
+    walletFrozen = false,
+    matured = false,
+    navCurrent = true,
+    autoPayout = false,
+  ] = (reads.data ?? []) as [
+    bigint,
+    bigint,
+    bigint,
+    bigint,
+    bigint,
+    boolean,
+    readonly [bigint, bigint, bigint] | undefined,
+    number,
+    bigint,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ];
   const [, claimTax = 0n, claimNet = claimable] = preview ?? [];
+  const lockedShares = shareBalance - freeShares - frozenShares;
+  const par = BigInt(asset.parValue || "0");
+  const maturity = Number(asset.maturityDate || "0");
+  const principalShares = walletFrozen ? 0n : shareBalance - frozenShares;
+  const principalDue = payoutFor(principalShares, par);
 
   const [payment, setPayment] = useState("");
   const [redeemShares, setRedeemShares] = useState("");
@@ -64,7 +106,9 @@ export function InvestPanel({ asset }: { asset: Asset }) {
   const paymentUnits = parseAmount(payment, TAKA);
   const expectedShares = paymentUnits ? sharesFor(paymentUnits, nav) : 0n;
   const redeemUnits = parseAmount(redeemShares, SHARES);
-  const expectedPayout = redeemUnits ? payoutFor(redeemUnits, nav) : 0n;
+  const grossPayout = redeemUnits ? payoutFor(redeemUnits, nav) : 0n;
+  const exitFee = (grossPayout * BigInt(asset.redemptionFeeBps ?? 0)) / 10_000n;
+  const expectedPayout = grossPayout - exitFee;
   const transferUnits = parseAmount(transferShares, SHARES);
 
   // Pre-flight: would a mint of these shares to me pass the asset's compliance rules?
@@ -74,6 +118,14 @@ export function InvestPanel({ asset }: { asset: Asset }) {
     functionName: "transferStatus",
     args: [zeroAddress, address ?? zeroAddress, expectedShares > 0n ? expectedShares : 1n],
     query: { enabled: !!address && verified },
+  });
+  // Pre-flight: would the trustee's attested reserves cover these new shares when the request is approved?
+  const reserveCheck = useReadContract({
+    address: deployment.reserveOracle,
+    abi: reserveOracleAbi,
+    functionName: "mintStatus",
+    args: [token, expectedShares, paymentUnits ?? 0n],
+    query: { enabled: !!deployment.reserveOracle && expectedShares > 0n },
   });
   const transferCheck = useReadContract({
     address: token,
@@ -86,8 +138,9 @@ export function InvestPanel({ asset }: { asset: Asset }) {
   const blocked = useMemo(() => {
     if (asset.status !== 0) return t("invest.closed");
     if (asset.paused) return t("invest.paused");
+    if (matured) return t("invest.matured");
     return null;
-  }, [asset.status, asset.paused, t]);
+  }, [asset.status, asset.paused, matured, t]);
 
   if (status !== "authenticated") {
     return (
@@ -114,7 +167,7 @@ export function InvestPanel({ asset }: { asset: Asset }) {
     );
   }
 
-  const audit = (action: string, summary: string) => ({ action, entityType: "ASSET", entityId: asset.symbol, summary });
+  const audit = (action: OnchainAuditAction, summary: string) => ({ action, entityType: "ASSET", entityId: asset.symbol, summary });
 
   const subscribe = async () => {
     if (!paymentUnits) return;
@@ -176,18 +229,29 @@ export function InvestPanel({ asset }: { asset: Asset }) {
       ),
     );
 
+  const claimPrincipal = () =>
+    tx.run(
+      t("invest.txPrincipal"),
+      { address: deployment.issuanceDesk, abi: issuanceDeskAbi as Abi, functionName: "claimAtMaturity", args: [token] },
+      audit("MATURITY_CLAIMED", `Collected ${formatTaka(principalDue)} principal for ${formatShares(principalShares)} ${asset.symbol}`),
+    );
+
   const mintCode = Number(mintCheck.data ?? 0);
+  const reserveCode = Number(reserveCheck.data ?? 0);
+  const noticeDays = Math.ceil(Number(asset.redemptionNotice ?? 0) / 86_400);
   const transferCode = transferCheck.data === undefined ? null : Number(transferCheck.data);
 
   return (
     <Card>
       <div className="border-b border-slate-100 p-4">
         <Tabs<Tab>
+          wrap
           value={tab}
           onChange={setTab}
           items={[
             { id: "subscribe", label: t("invest.tabSubscribe") },
             { id: "redeem", label: t("invest.tabRedeem") },
+            { id: "trade", label: t("invest.tabTrade") },
             { id: "transfer", label: t("invest.tabTransfer") },
             { id: "income", label: t("invest.tabIncome") },
           ]}
@@ -198,9 +262,8 @@ export function InvestPanel({ asset }: { asset: Asset }) {
           <div>
             <p className="text-xs text-slate-500">{t("invest.yourShares", { symbol: asset.symbol })}</p>
             <p className="font-semibold tabular-nums">{formatShares(shareBalance)}</p>
-            {shareBalance !== freeShares && (
-              <p className="text-xs text-amber-700">{t("invest.locked", { n: formatShares(shareBalance - freeShares) })}</p>
-            )}
+            {lockedShares > 0n && <p className="text-xs text-amber-700">{t("invest.locked", { n: formatShares(lockedShares) })}</p>}
+            {frozenShares > 0n && <p className="text-xs text-rose-700">{t("invest.frozen", { n: formatShares(frozenShares) })}</p>}
           </div>
           <div>
             <p className="text-xs text-slate-500">{t("invest.cash")}</p>
@@ -216,7 +279,7 @@ export function InvestPanel({ asset }: { asset: Asset }) {
             </Link>
           </Notice>
         )}
-        {blocked && <Notice tone="rose">{blocked}</Notice>}
+        {blocked && (tab !== "redeem" || !matured) && <Notice tone="rose">{blocked}</Notice>}
 
         {tab === "subscribe" && (
           <>
@@ -233,6 +296,10 @@ export function InvestPanel({ asset }: { asset: Asset }) {
                 {text(`transfer.${mintCode}`, TRANSFER_CODES[mintCode] ?? "")}
               </Notice>
             )}
+            {!blocked && !navCurrent && <Notice tone="amber">{t("invest.staleNav")}</Notice>}
+            {!blocked && paymentUnits && reserveCode !== 0 && (
+              <Notice tone="amber">{t("invest.reserveWait", { reason: text(`reserveCode.${reserveCode}`, RESERVE_CODES[reserveCode] ?? "") })}</Notice>
+            )}
             <Button
               className="w-full"
               variant="accent"
@@ -245,14 +312,51 @@ export function InvestPanel({ asset }: { asset: Asset }) {
           </>
         )}
 
-        {tab === "redeem" && (
+        {tab === "redeem" && matured && principalShares === 0n && (
+          <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900">
+            {t("invest.maturedNothing", { date: formatDate(maturity) })}
+          </div>
+        )}
+
+        {tab === "redeem" && matured && principalShares > 0n && (
+          <>
+            <div className="rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm text-violet-900">
+              {t("invest.maturedBody", { date: formatDate(maturity), n: formatShares(principalShares), par: formatTaka(par) })}
+            </div>
+            <Button
+              className="w-full"
+              variant="accent"
+              loading={tx.busy}
+              onClick={() => void claimPrincipal().catch(() => {})}
+            >
+              {t("invest.claimPrincipal", { amount: formatTaka(principalDue) })}
+            </Button>
+          </>
+        )}
+
+        {tab === "redeem" && !matured && asset.redemptionClosed && (
+          <Notice tone="slate">
+            {maturity ? t("invest.redeemClosedBond", { date: formatDate(maturity) }) : t("invest.redeemClosed")}
+          </Notice>
+        )}
+
+        {tab === "redeem" && !matured && !asset.redemptionClosed && (
           <>
             <Field label={t("invest.redeemLabel", { n: formatShares(freeShares) })} hint={t("invest.redeemHint")}>
               <Input inputMode="decimal" placeholder="100" value={redeemShares} onChange={(e) => setRedeemShares(e.target.value)} />
             </Field>
             {redeemUnits && (
-              <p className="text-sm text-slate-600">{t("invest.payout", { amount: formatTaka(expectedPayout) })}</p>
+              <p className="text-sm text-slate-600">
+                {exitFee > 0n
+                  ? t("invest.exitFee", {
+                      amount: formatTaka(expectedPayout),
+                      rate: formatBps(asset.redemptionFeeBps),
+                      fee: formatTaka(exitFee),
+                    })
+                  : t("invest.payout", { amount: formatTaka(expectedPayout) })}
+              </p>
             )}
+            {noticeDays > 0 && <p className="text-xs text-slate-500">{t("invest.notice", { days: digits(String(noticeDays)) })}</p>}
             <Button
               className="w-full"
               loading={tx.busy}
@@ -262,6 +366,10 @@ export function InvestPanel({ asset }: { asset: Asset }) {
               {t("invest.requestRedeem")}
             </Button>
           </>
+        )}
+
+        {tab === "trade" && (
+          <TradePanel asset={asset} freeShares={freeShares} cashBalance={cashBalance} disabled={!verified || !!blocked} />
         )}
 
         {tab === "transfer" && (
@@ -308,6 +416,7 @@ export function InvestPanel({ asset }: { asset: Asset }) {
               </dl>
               <p className="mt-2 text-xs text-teal-800">{t("invest.claimNote")}</p>
             </div>
+            {autoPayout && <Notice tone="teal">{t("invest.autoPayout")}</Notice>}
             <Button className="w-full" variant="accent" loading={tx.busy} disabled={claimable === 0n} onClick={() => void claim().catch(() => {})}>
               {t("invest.claim", { amount: formatTaka(claimNet) })}
             </Button>

@@ -107,6 +107,24 @@ export function formatDate(unixSeconds: Amount | number | Date, withTime = false
   }).format(date);
 }
 
+const BN_MONTHS: Record<string, string> = {
+  জানু: "Jan", ফেব: "Feb", মার্চ: "Mar", এপ্রি: "Apr", মে: "May", জুন: "Jun",
+  জুল: "Jul", আগ: "Aug", সেপ: "Sep", অক্টো: "Oct", নভে: "Nov", ডিসে: "Dec",
+};
+
+/**
+ * Audit summaries are written from the formatters above, which follow the signer's language. The
+ * audit trail is one record for every reader, so this puts amounts, units and dates back in English:
+ * "৳১৩.৮৫ কোটি as of ২২ ডিসে, ২০২৬" becomes "৳13.85 crore as of 22 Dec 2026".
+ */
+export function toAuditText(text: string): string {
+  const months = Object.keys(BN_MONTHS).join("|");
+  return toAsciiDigits(text)
+    .replace(new RegExp(`(\\d{1,2}) (${months}),? (\\d{4})`, "gu"), (_, d: string, m: string, y: string) => `${d} ${BN_MONTHS[m]} ${y}`)
+    .replace(/কোটি/gu, "crore")
+    .replace(/লাখ/gu, "lakh");
+}
+
 /** How long ago `since` was, relative to `now` (both unix seconds): "45 min", "6 h", "3 days". */
 export function formatAge(since: number, now: number): string {
   const seconds = Math.max(0, now - since);

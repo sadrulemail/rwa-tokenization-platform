@@ -4,8 +4,8 @@
 
 | Component | Runs | Owns |
 |---|---|---|
-| Smart contracts | EVM chain | ownership, eligibility, rules, NAV, income, requests |
-| API (`apps/api`) | Node.js, port 4000 | sessions, KYC applications (encrypted), asset profiles, audit log, read models |
+| Smart contracts | EVM chain | ownership, eligibility, rules, NAV and its feed, bond terms, income, requests, reserves, secondary market |
+| API (`apps/api`) | Node.js, port 4000 | sessions, KYC applications (encrypted), asset profiles, audit log, read models, payout keeper |
 | Indexer (`apps/indexer`) | Node.js (Ponder), port 42069 | event tables in the `indexer` schema |
 | Web (`apps/web`) | Next.js, port 3000 | investor portal and operations console |
 | PostgreSQL | Docker, port 5433 | `app` schema (API), `indexer` schema (Ponder) |
@@ -29,8 +29,8 @@ sequenceDiagram
   API-->>W: JWT {sub: wallet, role}
 ```
 
-Roles come from the deployment record: the admin, officer, operator, valuer and treasury addresses map to
-staff roles; any other wallet is an investor.
+Roles come from the deployment record: the admin, officer, operator, valuer, treasury and trustee addresses
+map to staff roles; any other wallet is an investor.
 
 ## Investor onboarding (KYC)
 
@@ -65,17 +65,64 @@ sequenceDiagram
   participant I as Investor
   participant D as IssuanceDesk
   participant T as AssetToken
+  participant RO as ReserveOracle
   participant O as Officer
   I->>D: requestSubscription(token, payment, minShares)
   D->>D: escrow stablecoin, status Pending
   O->>D: approve(id) (must differ from requester)
+  D->>T: isMatured? isValuationCurrent? (NAV younger than the valuation policy allows)
   D->>T: shares = payment × 1e18 / NAV, require ≥ minShares
+  D->>RO: mintStatus(token, shares, payment): fresh attestation, coverage after the mint
   D->>T: mint(investor, shares) → identity + compliance checks
   D->>D: forward stablecoin to treasury
 ```
 
 Reject or cancel refunds the escrow. A mint that breaks a rule (country, tier, holder cap, supply cap) reverts
-the approval, so the officer rejects it with a reason instead.
+the approval, so the officer rejects it with a reason instead. A stale NAV (`StaleValuation`) or a failed
+reserve check (`ReserveCheckFailed(id, code)`: 1 no attestation, 2 too old, 3 under-covered) also blocks
+the approval until the valuer or the trustee acts; the request stays pending.
+
+## Proof of reserves
+
+```text
+attest:    trustee records (reserves, asOf, reportHash); asOf must be later than the last one and not in the future
+policy:    per asset (maxAge, minCoverageBps), set by the admin; maxAge 0 = no reserve check
+owed:      totalSupply × NAV / 1e18
+mint ok:   latest asOf + maxAge ≥ now  and  (reserves + cash paid in) × 10,000 ≥ (supply + new shares) × NAV × minCoverageBps
+```
+
+Cash paid in by the subscription counts toward the coverage, so a subscription at NAV never makes coverage
+worse; an allocation (no cash) needs reserves that already cover it. The indexer keeps every attestation
+with the liabilities and coverage at that block, and the asset page shows the history.
+
+## NAV feed and valuation policy
+
+Each NAV update is a round: `navRound()`, `valuationRound(round)` on the token. The factory deploys a
+`NavFeed` per asset that exposes them as Chainlink `AggregatorV3Interface` (`latestRoundData`,
+`getRoundData`, `decimals` = the settlement token's, `description` "SYMBOL NAV per share"). The admin's
+valuation policy sets `maxValuationAge` (the desk waits for a new NAV when it is older) and
+`maxNavChangeBps` (the valuer cannot move the NAV further in one update, `NavChangeTooLarge`).
+
+## Secondary market
+
+```mermaid
+sequenceDiagram
+  participant S as Seller
+  participant M as SecondaryMarket
+  participant B as Buyer
+  participant T as AssetToken
+  S->>T: approve(market, shares)
+  S->>M: placeSellOrder(token, shares, price, expiresAt): verified maker, price within band, shares free
+  B->>M: fill(id, shares) after approving taka
+  M->>T: transferFrom(seller, buyer, shares) → every transfer rule applies
+  M->>S: value − fee
+  M->>M: fee to the fee collector (treasury)
+```
+
+A buy order escrows `shares × price` in taka; a seller fills it after approving the shares, and any unused
+escrow is refunded when the order fills or is cancelled. Orders live up to 180 days. The supervisor (the
+compliance officer) can halt an asset's market, set a price band around NAV (`PriceOutsideBand`) and cancel
+any order. The last trade price and time are kept per asset.
 
 ## Redemption
 
@@ -89,8 +136,22 @@ sequenceDiagram
   D->>T: lockShares(investor, shares) (still earning income)
   Note over D: officer approves
   D->>T: redeem(investor, shares) → unlock + burn
-  D->>Tr: transferFrom(treasury, investor, shares × NAV)
+  D->>Tr: transferFrom(treasury, investor, shares × NAV − exit fee)
 ```
+
+The admin sets a redemption policy per asset: closed (`RedemptionsClosed`: bonds and closed-end funds exit
+through the market or at maturity), an exit fee up to 10% that stays with the treasury
+(`RedemptionFeeCharged`), and a notice period up to 365 days before the request can be approved
+(`NoticePeriodRunning`). The investor's `minPayout` is checked against the payout after the fee.
+
+## Maturity
+
+A bond or note has `Terms {maturityDate, couponBps, couponMonths, parValue}` set at issue and validated by
+the token. From the maturity date `isMatured()` is true: transfers return code 15, the desk takes no new
+requests, and holders are repaid at face value. `redeemAtMaturity(token, holders)` (operator, in batches) or
+`claimAtMaturity(token)` (the holder) locks the free shares, burns every locked share (a pending redemption
+request is folded in) and pays `shares × parValue` from the treasury (`MaturityRedeemed`). Frozen wallets
+and frozen shares wait until the transfer agent releases them.
 
 ## Income
 
@@ -100,6 +161,14 @@ accrue:   owed[a] += balance[a] × (incomePerShare − paid[a]) / 1e36 ; paid[a]
           (runs for sender and receiver before every balance change)
 claim:    gross = owed[a]; tax = gross × rate[taxCategory(a)] / 10,000
           pay gross − tax to a and tax to the tax collector, in one transaction
+pay:      payIncome(accounts) by the paying agent: the same claim for each listed account; frozen wallets
+          and accounts with nothing owed are skipped; IncomeClaimed per account, IncomePaid per batch
+```
+
+```text
+keeper:   every PAYOUT_INTERVAL_SECONDS the API lists assets where its wallet has PAYING_AGENT_ROLE,
+          reads claimableIncome for every indexed holder, and calls payIncome in batches of 100;
+          one run at a time; POST /payouts/run (admin, treasury) runs it on request
 ```
 
 The tax category lives in the identity registry (`taxCategoryOf`), so one change by the compliance officer
@@ -133,7 +202,8 @@ An account statement is computed on request from indexed records; nothing is sto
 ```text
 opening shares   = Σ transfers in − out before `from`
 movements        = mints (subscription | allocation), burns (redemption), transfers in/out, within the period
-cash             = desk request settled in the same transaction: payment for a subscription, payout for a redemption
+cash             = desk request settled in the same transaction: payment for a subscription, payout for a redemption;
+                   market trades (paid or received after the fee) and principal repaid at maturity
 income earned    = Σ distributions in the period: balance before the deposit × ⌊amount × 1e36 / supply⌋ / 1e36
 income received  = Σ claims in the period (gross), with the tax withheld and the net beside it
 values           = shares × NAV in force at the start and end of the period (latest valuation at or before)
@@ -173,10 +243,13 @@ the KYC source, sits behind addresses the admin can repoint (`setCompliance`, `s
 
 ### `indexer` schema (Ponder)
 
-`asset`, `valuation`, `holding`, `share_transfer`, `distribution`, `income_claim`, `desk_request`,
-`investor`, `compliance_rules`, `activity`. Amount columns are `numeric(78,0)` and keep full precision.
-`income_claim` keeps the gross amount, the tax and the claimant's tax category at the time; `holding` and
-`asset` total the tax withheld; `investor` carries the current tax category.
+`asset`, `valuation`, `holding`, `share_transfer`, `distribution`, `income_claim`, `income_payout`,
+`desk_request`, `investor`, `compliance_rules`, `reserve_attestation`, `market_order`, `trade`, `activity`.
+Amount columns are `numeric(78,0)` and keep full precision. `income_claim` keeps the gross amount, the tax,
+the claimant's tax category at the time and whether the paying agent paid it; `holding` and `asset` total
+the tax withheld; `holding` keeps frozen shares; `investor` carries the current tax category. `asset` also
+carries the bond terms, valuation, redemption, reserve and market settings, the latest reserves, the last
+trade price and the traded volume.
 
 ## API surface
 
@@ -187,10 +260,11 @@ the KYC source, sits behind addresses the admin can repoint (`setCompliance`, `s
 | Compliance | `GET /compliance/applications[/:id]`, `POST …/approve`, `POST …/reject` | officer (admin reads) |
 | Investor register | `GET /compliance/investors`, `POST /compliance/investors/:wallet/renew`, `POST …/revoke`, `POST …/tax-category` | officer (admin reads) |
 | Statements | `GET /statements`, `GET /statements/csv`, `GET /statements/tax-certificate` | investor (own); admin, officer, treasury (any) |
-| Reports | `GET /reports/cap-table`, `register`, `distributions`, `requests` | admin, officer, asset manager, treasury |
+| Reports | `GET /reports/cap-table`, `register`, `distributions`, `requests`, `trades` | admin, officer, asset manager, treasury |
+| Payouts | `GET /payouts`, `POST /payouts/run` | status: admin, officer, asset manager, treasury; run: admin, treasury |
 | Reports (tax) | `GET /reports/withholding` | admin, officer, treasury (names and e-TINs for admin and officer) |
 | Reports (personal data) | `GET /reports/investors`, `GET /reports/audit` | admin, officer |
-| Market | `GET /market/*`, `GET /portfolio`, `GET /dashboard` | public reads; holders and dashboard for staff |
+| Market | `GET /market/*` (assets, reserves, orders, trades, payouts), `GET /portfolio`, `GET /dashboard` | public reads; holders and dashboard for staff |
 | Audit | `GET /audit`, `GET /audit/actions`, `GET /audit/verify`, `POST /audit/onchain` | admin, officer; any signed-in user records own transactions |
 | Health | `GET /health`, `GET /health/ready` | public |
 

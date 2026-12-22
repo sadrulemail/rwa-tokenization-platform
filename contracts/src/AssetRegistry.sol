@@ -18,7 +18,8 @@ contract AssetRegistry is ERC721, AccessControl {
     enum AssetClass {
         RealEstate,
         PrivateCredit,
-        InvestmentFund
+        InvestmentFund,
+        Bond
     }
 
     enum AssetStatus {

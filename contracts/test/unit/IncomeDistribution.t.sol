@@ -64,13 +64,13 @@ contract IncomeDistributionTest is BaseTest {
         _allocate(alice, 100e18);
         _deposit(1000e6);
         vm.prank(officer);
-        token.setFrozen(alice, true);
+        token.setAddressFrozen(alice, true);
         vm.expectRevert(abi.encodeWithSelector(AssetToken.AccountFrozen.selector, alice));
         vm.prank(alice);
         token.claimIncome();
 
         vm.startPrank(officer);
-        token.setFrozen(alice, false);
+        token.setAddressFrozen(alice, false);
         token.pause();
         vm.stopPrank();
         vm.expectRevert(); // EnforcedPause

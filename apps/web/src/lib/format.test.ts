@@ -16,6 +16,7 @@ import {
   payoutFor,
   setFormatLanguage,
   sharesFor,
+  toAuditText,
   shortAddress,
   walletLabel,
 } from "./format";
@@ -96,5 +97,22 @@ describe("format helpers", () => {
     assert.equal(formatAge(1_000, 1_000 + 5 * 3_600), "5 h");
     assert.equal(formatAge(1_000, 1_000 + 86_400), "1 day");
     assert.equal(formatAge(1_000, 1_000 + 3 * 86_400 + 100), "3 days");
+  });
+});
+
+describe("audit text", () => {
+  afterEach(() => setFormatLanguage("en"));
+
+  it("keeps audit summaries in English whatever language the signer reads", () => {
+    setFormatLanguage("bn");
+    const summary = `GLOT reserves ${formatTaka(138_500_000_000_000n, { compact: true })} as of ${formatDate(1_798_000_000)}`;
+    assert.match(summary, /[০-৯]/u);
+    setFormatLanguage("en");
+    const english = `GLOT reserves ${formatTaka(138_500_000_000_000n, { compact: true })} as of ${formatDate(1_798_000_000)}`;
+    assert.equal(toAuditText(summary), english);
+  });
+
+  it("leaves English text alone", () => {
+    assert.equal(toAuditText("Bought 10 TSIS at ৳1,004.00 (order #3)"), "Bought 10 TSIS at ৳1,004.00 (order #3)");
   });
 });

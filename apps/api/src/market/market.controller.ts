@@ -90,6 +90,34 @@ export class MarketController {
     return this.market.distributions(p.token);
   }
 
+  /** Proof of reserves: every trustee attestation with the coverage it showed. */
+  @Public()
+  @Get("market/assets/:token/reserves")
+  reserves(@Param() p: TokenParam) {
+    return this.market.reserves(p.token);
+  }
+
+  /** Open, unexpired secondary-market orders: the order book is public, like the chain it reads. */
+  @Public()
+  @Get("market/assets/:token/orders")
+  async orders(@Param() p: TokenParam) {
+    const now = Math.floor((await this.chain.chainTime()).getTime() / 1000);
+    return this.market.orderBook(p.token, now);
+  }
+
+  @Public()
+  @Get("market/assets/:token/trades")
+  trades(@Param() p: TokenParam, @Query() q: LimitQuery) {
+    return this.market.trades(p.token, q.limit);
+  }
+
+  /** Automatic income payout runs made by the paying agent. */
+  @Public()
+  @Get("market/assets/:token/payouts")
+  payouts(@Param() p: TokenParam) {
+    return this.market.payouts(p.token);
+  }
+
   @Public()
   @Get("market/assets/:token/transfers")
   transfers(@Param() p: TokenParam, @Query() q: LimitQuery) {
@@ -122,9 +150,9 @@ export class MarketController {
     return this.market.portfolio(user.wallet);
   }
 
-  /** Operations overview: totals, work queues, KYC renewals, monthly flows and audit-chain status. */
+  /** Operations overview: totals, work queues, KYC renewals, monthly flows and audit-chain status (counts only). */
   @Get("dashboard")
-  @Roles("ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY")
+  @Roles("ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY", "TRUSTEE")
   async dashboard() {
     const now = await this.chain.now();
     const nowSeconds = Math.floor(now.getTime() / 1000);

@@ -6,6 +6,8 @@ import {
   getDeployment,
   identityRegistryAbi,
   issuanceDeskAbi,
+  reserveOracleAbi,
+  secondaryMarketAbi,
 } from "@rwa/contracts";
 import { createConfig, factory } from "ponder";
 import { getAbiItem } from "viem";
@@ -54,6 +56,18 @@ export default createConfig({
       chain: "platform",
       abi: issuanceDeskAbi,
       address: deployment.issuanceDesk,
+      startBlock,
+    },
+    ReserveOracle: {
+      chain: "platform",
+      abi: reserveOracleAbi,
+      address: deployment.reserveOracle,
+      startBlock,
+    },
+    SecondaryMarket: {
+      chain: "platform",
+      abi: secondaryMarketAbi,
+      address: deployment.secondaryMarket,
       startBlock,
     },
     AssetToken: {

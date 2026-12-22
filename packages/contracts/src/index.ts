@@ -16,7 +16,12 @@ export type Deployment = {
   assetComplianceImplementation: Address;
   issuanceDesk: Address;
   assetFactory: Address;
-  roles: Record<"admin" | "officer" | "operator" | "valuator" | "treasury" | "registrar", Address>;
+  reserveOracle: Address;
+  secondaryMarket: Address;
+  roles: Record<
+    "admin" | "officer" | "operator" | "valuator" | "treasury" | "registrar" | "payingAgent" | "trustee",
+    Address
+  >;
 };
 
 export function getDeployment(chainId: number): Deployment {
@@ -41,12 +46,28 @@ export const ROLES = {
   ASSET_MANAGER: keccak256(toHex("ASSET_MANAGER_ROLE")),
   OPERATOR: keccak256(toHex("OPERATOR_ROLE")),
   APPROVER: keccak256(toHex("APPROVER_ROLE")),
+  PAYING_AGENT: keccak256(toHex("PAYING_AGENT_ROLE")),
+  ATTESTOR: keccak256(toHex("ATTESTOR_ROLE")),
+  SUPERVISOR: keccak256(toHex("SUPERVISOR_ROLE")),
 } as const;
 
-export const ASSET_CLASSES = ["Real estate", "Private credit", "Investment fund"] as const;
+export const ASSET_CLASSES = ["Real estate", "Private credit", "Investment fund", "Bond"] as const;
 export const ASSET_STATUSES = ["Active", "Suspended", "Retired"] as const;
 export const REQUEST_KINDS = ["Subscription", "Redemption", "Allocation"] as const;
 export const REQUEST_STATUSES = ["Pending", "Approved", "Rejected", "Cancelled"] as const;
+export const ORDER_SIDES = ["Sell", "Buy"] as const;
+export const ORDER_STATUSES = ["Open", "Filled", "Cancelled"] as const;
+
+/** Coupon frequencies a bond or note may use, in months between payments. */
+export const COUPON_MONTHS = [0, 1, 3, 6, 12] as const;
+
+/** Result of ReserveOracle.mintStatus, also carried by IssuanceDesk.ReserveCheckFailed. */
+export const RESERVE_CODES: Record<number, string> = {
+  0: "Reserves cover the asset",
+  1: "No reserve attestation on record",
+  2: "The latest reserve attestation is too old",
+  3: "Reserves would not cover the asset after this mint",
+};
 
 export const INVESTOR_TIERS: Record<number, string> = {
   1: "Retail",
@@ -70,6 +91,8 @@ export const TRANSFER_CODES: Record<number, string> = {
   11: "The asset has reached its maximum number of holders",
   12: "The receiver would exceed the per-investor holding limit",
   13: "The asset's maximum supply would be exceeded",
+  14: "Part of the balance is frozen by the transfer agent",
+  15: "The instrument has matured; holders are repaid at par",
 };
 
 export type Country = { alpha2: string; numeric: number; name: string };
@@ -125,15 +148,71 @@ export const countryByAlpha2 = (alpha2: string) =>
 export const SANCTIONED_COUNTRIES = ["CU", "IR", "KP", "SY"];
 
 /** Staff roles used by the API and web app. */
-export const STAFF_ROLES = ["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY"] as const;
+export const STAFF_ROLES = [
+  "ADMIN",
+  "COMPLIANCE_OFFICER",
+  "ASSET_MANAGER",
+  "VALUATOR",
+  "TREASURY",
+  "TRUSTEE",
+] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 export type AppRole = StaffRole | "INVESTOR";
+
+/**
+ * On-chain actions a client reports to the API's audit trail once the receipt is in. The API
+ * accepts only these; clients type their audit notes with OnchainAuditAction, so a new action
+ * that is missing here fails the type check instead of the audit call.
+ */
+export const ONCHAIN_AUDIT_ACTIONS = [
+  "ASSET_CREATED",
+  "ALLOCATION_PROPOSED",
+  "REQUEST_APPROVED",
+  "REQUEST_REJECTED",
+  "REQUEST_CANCELLED",
+  "SUBSCRIPTION_REQUESTED",
+  "REDEMPTION_REQUESTED",
+  "VALUATION_UPDATED",
+  "INCOME_DEPOSITED",
+  "INCOME_CLAIMED",
+  "WALLET_FROZEN",
+  "WALLET_UNFROZEN",
+  "FORCED_TRANSFER",
+  "WALLET_RECOVERED",
+  "ASSET_PAUSED",
+  "ASSET_UNPAUSED",
+  "COMPLIANCE_RULES_UPDATED",
+  "COUNTRY_RESTRICTION_UPDATED",
+  "ASSET_STATUS_CHANGED",
+  "SHARES_TRANSFERRED",
+  "WITHHOLDING_RATES_UPDATED",
+  "TAX_COLLECTOR_UPDATED",
+  "TAX_DEFAULTS_UPDATED",
+  "SHARES_FROZEN",
+  "SHARES_UNFROZEN",
+  "VALUATION_POLICY_UPDATED",
+  "REDEMPTION_POLICY_UPDATED",
+  "RESERVE_POLICY_UPDATED",
+  "RESERVES_ATTESTED",
+  "AUTO_PAYOUT_ENABLED",
+  "AUTO_PAYOUT_DISABLED",
+  "MARKET_CONFIG_UPDATED",
+  "MARKET_HALTED",
+  "MARKET_ORDER_PLACED",
+  "MARKET_ORDER_CANCELLED",
+  "MARKET_BUY",
+  "MARKET_SELL",
+  "MATURITY_REPAID",
+  "MATURITY_CLAIMED",
+] as const;
+export type OnchainAuditAction = (typeof ONCHAIN_AUDIT_ACTIONS)[number];
 
 export const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 
 /**
  * Who each Anvil development account plays in the local environment. Index = HD address index.
- * Index 5 is the KYC service wallet used by the API only.
+ * Index 5 is the KYC service wallet used by the API only; it also pays income automatically where
+ * an asset turns that on. Index 12 is the independent trustee that attests reserves.
  */
 export const LOCAL_ACCOUNTS: { index: number; label: string; role: AppRole | "REGISTRAR" }[] = [
   { index: 0, label: "Platform admin", role: "ADMIN" },
@@ -148,4 +227,5 @@ export const LOCAL_ACCOUNTS: { index: number; label: string; role: AppRole | "RE
   { index: 9, label: "Nusrat Jahan", role: "INVESTOR" },
   { index: 10, label: "Sadia Islam", role: "INVESTOR" },
   { index: 11, label: "Rahim Chowdhury", role: "INVESTOR" },
+  { index: 12, label: "Reserve trustee", role: "TRUSTEE" },
 ];

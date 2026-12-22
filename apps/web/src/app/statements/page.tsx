@@ -30,6 +30,9 @@ const LINE_TONE: Record<StatementLineType, Tone> = {
   TRANSFER_OUT: "blue",
   INCOME_EARNED: "slate",
   INCOME_RECEIVED: "teal",
+  MATURITY: "violet",
+  MARKET_BUY: "blue",
+  MARKET_SELL: "amber",
 };
 
 /** "+1,234" / "−1,234" for a signed amount, or "" for zero. */

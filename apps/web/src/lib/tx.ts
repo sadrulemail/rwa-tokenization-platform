@@ -1,12 +1,13 @@
 "use client";
 
-import { TRANSFER_CODES } from "@rwa/contracts";
+import { type OnchainAuditAction, TRANSFER_CODES } from "@rwa/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { type Abi, BaseError, ContractFunctionRevertedError, type Hex, UserRejectedRequestError } from "viem";
 import { usePublicClient, useWriteContract } from "wagmi";
 
 import { apiFetch } from "./api";
+import { toAuditText } from "./format";
 import { translate, translateDynamic } from "./i18n";
 import { useSession } from "./session";
 import { useToast } from "@/components/toaster";
@@ -29,6 +30,25 @@ const KNOWN_ERRORS = new Set([
   "WithholdingTooHigh",
   "TaxCollectorNotSet",
   "InvalidTaxCategory",
+  "AssetMatured",
+  "NotMatured",
+  "NothingToRedeem",
+  "RedemptionsClosed",
+  "NoticePeriodRunning",
+  "StaleValuation",
+  "NavChangeTooLarge",
+  "ReserveCheckFailed",
+  "PriceOutsideBand",
+  "TradingHalted",
+  "OrderNotOpen",
+  "OrderExpired",
+  "SelfTrade",
+  "ExceedsOrder",
+  "InsufficientShares",
+  "InvalidExpiry",
+  "NotMaker",
+  "InsufficientFrozen",
+  "InvalidPolicy",
 ]);
 
 /** Turns a viem error into one sentence for the user, in the interface language. */
@@ -58,7 +78,7 @@ type WriteParams = {
   args?: readonly unknown[];
 };
 
-export type AuditNote = { action: string; entityType: string; entityId?: string; summary: string };
+export type AuditNote = { action: OnchainAuditAction; entityType: string; entityId?: string; summary: string };
 
 /**
  * Sends a contract call from the connected wallet, waits for the receipt, records the action in
@@ -79,7 +99,8 @@ export function useTx() {
       const receipt = await client!.waitForTransactionReceipt({ hash });
       if (receipt.status !== "success") throw new Error(translate("error.reverted"));
       if (audit && token) {
-        await apiFetch("/audit/onchain", { method: "POST", token, body: { ...audit, txHash: hash } }).catch(() => {
+        const body = { ...audit, summary: toAuditText(audit.summary), txHash: hash };
+        await apiFetch("/audit/onchain", { method: "POST", token, body }).catch(() => {
           toast.push({ tone: "warning", title: translate("common.savedOnChain"), body: translate("common.auditFailed") });
         });
       }

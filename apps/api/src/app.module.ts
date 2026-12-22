@@ -19,11 +19,14 @@ import { APP_CONFIG, type AppConfig, loadConfig } from "./config";
 import { ENTITIES } from "./database/entities";
 import { InitialSchema1762300000000 } from "./database/migrations/1762300000000-InitialSchema";
 import { BangladeshProfile1765100000000 } from "./database/migrations/1765100000000-BangladeshProfile";
+import { BondAssetClass1766400000000 } from "./database/migrations/1766400000000-BondAssetClass";
 import { ComplianceController, KycController } from "./kyc/kyc.controller";
 import { KycService } from "./kyc/kyc.service";
 import { ScreeningService } from "./kyc/screening.service";
 import { MarketController } from "./market/market.controller";
 import { MarketService } from "./market/market.service";
+import { PayoutsController } from "./payouts/payouts.controller";
+import { PayoutsService } from "./payouts/payouts.service";
 import { ReportsController } from "./reports/reports.controller";
 import { StatementsController } from "./statements/statements.controller";
 import { StatementsService } from "./statements/statements.service";
@@ -84,7 +87,7 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     url: config.databaseUrl,
     schema: "app",
     entities: ENTITIES,
-    migrations: [InitialSchema1762300000000, BangladeshProfile1765100000000],
+    migrations: [InitialSchema1762300000000, BangladeshProfile1765100000000, BondAssetClass1766400000000],
     migrationsTableName: "migrations",
     synchronize: false,
     logging: ["error"],
@@ -127,6 +130,7 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     AssetsController,
     StatementsController,
     ReportsController,
+    PayoutsController,
   ],
   providers: [
     ChainService,
@@ -136,6 +140,7 @@ export function databaseOptions(config: AppConfig): DataSourceOptions {
     KycService,
     MarketService,
     StatementsService,
+    PayoutsService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

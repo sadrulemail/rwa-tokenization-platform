@@ -59,7 +59,7 @@ contract AssetTokenTest is BaseTest {
 
     function test_RevertWhen_SenderOrReceiverFrozen() public {
         vm.prank(officer);
-        token.setFrozen(alice, true);
+        token.setAddressFrozen(alice, true);
         _expectRejected(TransferCode.SENDER_FROZEN);
         vm.prank(alice);
         token.transfer(bob, 1e18);
@@ -69,7 +69,7 @@ contract AssetTokenTest is BaseTest {
         token.transfer(alice, 1e18);
 
         vm.prank(officer);
-        token.setFrozen(alice, false);
+        token.setAddressFrozen(alice, false);
         vm.prank(alice);
         token.transfer(bob, 1e18);
     }
@@ -189,7 +189,7 @@ contract AssetTokenTest is BaseTest {
             IAssetCompliance.Rules({minTier: 3, maxHolders: 0, lockupUntil: START + 365 days, maxBalance: 0})
         );
         vm.prank(officer);
-        token.setFrozen(alice, true);
+        token.setAddressFrozen(alice, true);
 
         vm.prank(officer);
         token.forcedTransfer(alice, dave, 950e18);
@@ -208,7 +208,7 @@ contract AssetTokenTest is BaseTest {
         vm.prank(alice);
         desk.requestRedemption(address(token), 200e18, 0);
         vm.prank(officer);
-        token.setFrozen(alice, true);
+        token.setAddressFrozen(alice, true);
 
         address aliceNew = makeAddr("aliceNew");
         _register(aliceNew, GB, 2);

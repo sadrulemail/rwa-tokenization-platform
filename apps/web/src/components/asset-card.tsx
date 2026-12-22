@@ -1,6 +1,6 @@
 "use client";
 
-import { Building2, Factory, Landmark, MapPin, MoonStar } from "lucide-react";
+import { Building2, Factory, Landmark, MapPin, MoonStar, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { useCallback } from "react";
 
@@ -14,6 +14,7 @@ export const CLASS_STYLE: { icon: typeof Building2; tone: Tone; band: string }[]
   { icon: Building2, tone: "teal", band: "from-teal-600 to-teal-800" },
   { icon: Landmark, tone: "blue", band: "from-blue-700 to-indigo-900" },
   { icon: Factory, tone: "amber", band: "from-amber-600 to-orange-800" },
+  { icon: ScrollText, tone: "violet", band: "from-violet-700 to-purple-900" },
 ];
 
 export function navChange(asset: Asset): number {

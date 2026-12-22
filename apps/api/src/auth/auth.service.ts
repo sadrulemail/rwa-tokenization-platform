@@ -31,13 +31,14 @@ export class AuthService implements OnModuleInit {
   onModuleInit() {
     const r = this.chain.deployment.roles;
     const map: [string, StaffRole][] = [
+      [r.trustee, "TRUSTEE"],
       [r.treasury, "TREASURY"],
       [r.valuator, "VALUATOR"],
       [r.operator, "ASSET_MANAGER"],
       [r.officer, "COMPLIANCE_OFFICER"],
       [r.admin, "ADMIN"],
     ];
-    for (const [wallet, role] of map) this.staff.set(wallet.toLowerCase(), role);
+    for (const [wallet, role] of map) if (wallet) this.staff.set(wallet.toLowerCase(), role);
     this.logger.log(`Staff wallets: ${[...this.staff].map(([w, role]) => `${role}=${w}`).join(", ")}`);
   }
 

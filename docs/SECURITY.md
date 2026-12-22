@@ -4,11 +4,17 @@
 
 **Contracts**
 
-* Every mint and transfer checks: not paused, sender and receiver not frozen, both verified and unexpired,
-  shares not locked, then the asset's compliance rules. A transfer that fails reverts with a reason code.
+* Every mint and transfer checks: not paused, not matured, sender and receiver not frozen, both verified and
+  unexpired, shares neither locked nor frozen, then the asset's compliance rules. A transfer that fails
+  reverts with a reason code. The secondary market moves shares with `transferFrom`, so every trade passes
+  the same checks.
+* New shares need a current NAV (valuation policy) and, where the admin set a reserve policy, a recent
+  trustee attestation that covers them. The valuer cannot move the NAV further than the policy allows in one
+  update.
 * Role separation with OpenZeppelin `AccessControl`. The admin role is meant for a Safe multisig; the
   deploy script hands it over and renounces the deployer's roles.
-* Maker-checker on the issuance desk: the requester can never approve their own request.
+* Maker-checker on the issuance desk: the requester can never approve their own request. On the market a
+  maker cannot fill their own order.
 * Investor slippage limits (`minShares`, `minPayout`) protect against NAV changes between request and
   approval.
 * Reentrancy guards (transient storage) on every function that moves stablecoin; checks-effects-interactions
@@ -49,8 +55,16 @@
   mint or move shares.
 * **Treasury allowance.** Redemptions draw from the treasury through an allowance to the desk. Keep that
   allowance sized to the expected redemption volume.
-* **Valuations are trusted inputs.** NAV comes from the valuer role with a report hash; there is no on-chain
-  oracle or deviation limit.
+* **Valuations and reserves are trusted inputs.** NAV comes from the valuer and reserves from the trustee,
+  each with a report hash; the valuation policy bounds the size of one NAV move and how long it stays
+  current, but a valuer or trustee who signs a false report is caught only by the audit of that report.
+  Give the attestor role to an independent party, never to the issuer's own staff.
+* **Paying agent hot key.** Automatic payouts use the same API key as the registrar, granted
+  `PAYING_AGENT_ROLE` per asset. It can only pay holders what the token already owes them (with tax
+  deducted); it cannot change amounts or recipients' entitlements. Revoke the role to stop payouts at once.
+* **Market fairness.** Orders are filled first-come on a public chain, so a filler can be front-run; the
+  price band and the verified-investor requirement limit the damage. There is no matching engine or
+  best-execution guarantee: an investor picks the order to fill.
 * **Recovery and pending requests.** Reject a wallet's pending desk requests before recovering it; locks move
   to the new wallet but request records keep the old address.
 * **Local development accounts.** The local wallets in the web app use Anvil's public keys and are enabled

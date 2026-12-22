@@ -125,6 +125,40 @@ describe("investor statement", () => {
     expect(s.totals.cashReturned).toBe(usd(2_100));
   });
 
+  it("shows secondary-market trades with the cash they settled", () => {
+    const input = scenario();
+    input.transfers.push(transfer(OTHER, ME, 100, 22, "0xbuy"), transfer(ME, OTHER, 40, 24, "0xsell"));
+    input.trades = [
+      { txHash: "0xbuy", side: "BUY", cash: usd(1_020) },
+      { txHash: "0xsell", side: "SELL", cash: usd(406.98) },
+    ];
+    const s = buildStatement(input);
+    const buy = s.lines.find((l) => l.txHash === "0xbuy")!;
+    const sell = s.lines.find((l) => l.txHash === "0xsell")!;
+    expect(buy.type).toBe("MARKET_BUY");
+    expect(buy.cash).toBe(-usd(1_020));
+    expect(buy.shares).toBe(sh(100));
+    expect(sell.type).toBe("MARKET_SELL");
+    expect(sell.cash).toBe(usd(406.98));
+    expect(s.totals.cashInvested).toBe(usd(5_000) + usd(1_020));
+    expect(s.totals.cashReturned).toBe(usd(2_100) + usd(406.98));
+    // A plain transfer in the same period stays a transfer.
+    expect(s.lines.find((l) => l.txHash === "0xxfer")!.type).toBe("TRANSFER_OUT");
+  });
+
+  it("shows principal repaid at maturity", () => {
+    const input = scenario();
+    input.transfers = input.transfers.filter((t) => t.txHash !== "0xred");
+    input.transfers.push(transfer(ME, ZERO, 1_200, 35, "0xmature"));
+    input.repayments = [{ txHash: "0xmature", token: TOKEN, cash: usd(12_000) }];
+    const s = buildStatement(input);
+    const line = s.lines.find((l) => l.txHash === "0xmature")!;
+    expect(line.type).toBe("MATURITY");
+    expect(line.cash).toBe(usd(12_000));
+    expect(s.positions[0]!.redeemed).toBe(sh(1_200));
+    expect(s.positions[0]!.closingShares).toBe(0n);
+  });
+
   it("lists only lines inside the period, oldest first", () => {
     const s = buildStatement(scenario());
     expect(s.lines.map((l) => l.txHash)).toEqual(["0xsub2", "0xd1", "0xc1", "0xxfer", "0xd2", "0xred"]);

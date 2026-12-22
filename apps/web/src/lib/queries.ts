@@ -8,17 +8,21 @@ import {
   type Asset,
   type AuditEntry,
   type AuditVerification,
+  type BookOrder,
   type Dashboard,
   type DeskRequest,
   type Distribution,
   type Holder,
   type KycApplication,
+  type PayoutStatus,
   type Portfolio,
   type RegisterEntry,
+  type ReserveAttestation,
   type ShareTransfer,
   type Statement,
   type Summary,
   type TaxCertificate,
+  type Trade,
   type Valuation,
 } from "./api";
 import { useSession } from "./session";
@@ -61,6 +65,30 @@ export const useTransfers = (token?: string) =>
     ...LIVE,
   });
 
+export const useReserves = (token?: string) =>
+  useQuery({
+    queryKey: ["reserves", token],
+    queryFn: () => apiFetch<ReserveAttestation[]>(`/market/assets/${token}/reserves`),
+    enabled: !!token,
+    ...LIVE,
+  });
+
+export const useOrderBook = (token?: string) =>
+  useQuery({
+    queryKey: ["orders", token],
+    queryFn: () => apiFetch<BookOrder[]>(`/market/assets/${token}/orders`),
+    enabled: !!token,
+    ...LIVE,
+  });
+
+export const useTrades = (token?: string) =>
+  useQuery({
+    queryKey: ["trades", token],
+    queryFn: () => apiFetch<Trade[]>(`/market/assets/${token}/trades?limit=50`),
+    enabled: !!token,
+    ...LIVE,
+  });
+
 export const useActivity = (params: { token?: string; account?: string; limit?: number } = {}) => {
   const search = new URLSearchParams();
   if (params.token) search.set("token", params.token);
@@ -89,6 +117,7 @@ export const useRequests = (status?: number) =>
 export const useHolders = (token?: string) =>
   usePrivate<Holder[]>(["holders", token], `/market/assets/${token}/holders`, !!token);
 export const useDashboard = () => usePrivate<Dashboard>(["dashboard"], "/dashboard");
+export const usePayoutStatus = (enabled = true) => usePrivate<PayoutStatus>(["payouts"], "/payouts", enabled);
 export const useKycApplications = (status?: string) =>
   usePrivate<KycApplication[]>(["kyc", status], `/compliance/applications${status ? `?status=${status}` : ""}`);
 export const useKycApplication = (id?: string) =>

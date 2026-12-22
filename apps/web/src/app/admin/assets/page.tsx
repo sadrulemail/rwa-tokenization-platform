@@ -17,11 +17,13 @@ import {
   SHARIAH_STRUCTURES,
   TAX_CATEGORIES,
   WITHHOLDING_PRESETS,
+  type OnchainAuditAction,
 } from "@rwa/contracts";
 import { type FormEvent, useState } from "react";
 import { type Abi, isAddress, keccak256, toHex } from "viem";
 import { useAccount, useReadContract } from "wagmi";
 
+import { MaturityCard, MarketControlCard, PayoutsCard, PolicyCard, TrusteeCard } from "@/components/asset-controls";
 import { AddressTag, Badge, Button, Card, CardHeader, Empty, Field, Input, Notice, PageHeader, Select, Skeleton, Table, Td, Textarea } from "@/components/ui";
 import { apiFetch, type Asset } from "@/lib/api";
 import { CHAIN_ID } from "@/lib/env";
@@ -65,21 +67,28 @@ export default function AdminAssetsPage() {
           {(role === "COMPLIANCE_OFFICER" || role === "ADMIN") && <RulesCard asset={asset} />}
           {(role === "ASSET_MANAGER" || role === "ADMIN") && <AllocationCard asset={asset} />}
           {(role === "ASSET_MANAGER" || role === "ADMIN") && <StatusCard asset={asset} />}
+          {role === "ASSET_MANAGER" && asset.maturityDate !== "0" && <MaturityCard asset={asset} />}
+          {role === "COMPLIANCE_OFFICER" && <MarketControlCard asset={asset} />}
+          {role === "TRUSTEE" && <TrusteeCard asset={asset} />}
+          {(role === "TREASURY" || role === "ADMIN") && <PayoutsCard asset={asset} canToggle={role === "ADMIN"} />}
+          {role === "ADMIN" && <PolicyCard asset={asset} />}
           {role === "ADMIN" && (
             <div className="lg:col-span-2">
               <WithholdingCard asset={asset} />
             </div>
           )}
-          <div className="lg:col-span-2">
-            <CapTable asset={asset} />
-          </div>
+          {role && CAP_TABLE_ROLES.includes(role) && (
+            <div className="lg:col-span-2">
+              <CapTable asset={asset} />
+            </div>
+          )}
         </div>
       )}
     </>
   );
 }
 
-const audit = (asset: Asset, action: string, summary: string) => ({ action, entityType: "ASSET", entityId: asset.symbol, summary });
+const audit = (asset: Asset, action: OnchainAuditAction, summary: string) => ({ action, entityType: "ASSET", entityId: asset.symbol, summary });
 
 function ValuationCard({ asset }: { asset: Asset }) {
   const tx = useTx();
@@ -194,14 +203,45 @@ function AgentCard({ asset }: { asset: Asset }) {
   const [wallet, setWallet] = useState("");
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
+  const [partial, setPartial] = useState("");
   const units = parseAmount(amount, SHARES);
+  const partialUnits = parseAmount(partial, SHARES);
+  const target = isAddress(wallet) ? wallet : "0x0000000000000000000000000000000000000000";
   const frozen = useReadContract({
     address: asset.token,
     abi: assetTokenAbi,
     functionName: "isFrozen",
-    args: [isAddress(wallet) ? wallet : "0x0000000000000000000000000000000000000000"],
+    args: [target],
     query: { enabled: isAddress(wallet) },
   });
+  const frozenShares = useReadContract({
+    address: asset.token,
+    abi: assetTokenAbi,
+    functionName: "getFrozenTokens",
+    args: [target],
+    query: { enabled: isAddress(wallet) },
+  });
+  const partialFreeze = (freeze: boolean) =>
+    tx
+      .run(
+        freeze ? "Shares frozen" : "Shares released",
+        {
+          address: asset.token,
+          abi: assetTokenAbi as Abi,
+          functionName: freeze ? "freezePartialTokens" : "unfreezePartialTokens",
+          args: [wallet, partialUnits],
+        },
+        {
+          action: freeze ? "SHARES_FROZEN" : "SHARES_UNFROZEN",
+          entityType: "WALLET",
+          entityId: wallet,
+          summary: `${freeze ? "Froze" : "Released"} ${formatShares(partialUnits!)} ${asset.symbol} of ${wallet}`,
+        },
+      )
+      .then(() => {
+        setPartial("");
+        void frozenShares.refetch();
+      });
 
   return (
     <Card>
@@ -228,7 +268,14 @@ function AgentCard({ asset }: { asset: Asset }) {
         }
       />
       <div className="space-y-4 p-5">
-        <Field label="Wallet" hint={isAddress(wallet) ? (frozen.data ? "Currently frozen" : "Not frozen") : undefined}>
+        <Field
+          label="Wallet"
+          hint={
+            isAddress(wallet)
+              ? `${frozen.data ? "Wallet frozen" : "Wallet not frozen"} · ${formatShares((frozenShares.data as bigint | undefined) ?? 0n)} shares frozen`
+              : undefined
+          }
+        >
           <Input value={wallet} onChange={(e) => setWallet(e.target.value.trim())} placeholder="0x…" />
         </Field>
         <Button
@@ -239,7 +286,7 @@ function AgentCard({ asset }: { asset: Asset }) {
             void tx
               .run(
                 frozen.data ? "Wallet unfrozen" : "Wallet frozen",
-                { address: asset.token, abi: assetTokenAbi as Abi, functionName: "setFrozen", args: [wallet, !frozen.data] },
+                { address: asset.token, abi: assetTokenAbi as Abi, functionName: "setAddressFrozen", args: [wallet, !frozen.data] },
                 {
                   action: frozen.data ? "WALLET_UNFROZEN" : "WALLET_FROZEN",
                   entityType: "WALLET",
@@ -253,6 +300,17 @@ function AgentCard({ asset }: { asset: Asset }) {
         >
           {frozen.data ? "Unfreeze wallet" : "Freeze wallet"}
         </Button>
+        <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+          <Field label="Freeze part of the holding (shares)" hint="For a pledge, a court order or a dispute; the rest stays tradable.">
+            <Input value={partial} onChange={(e) => setPartial(e.target.value)} placeholder="2,000" inputMode="decimal" />
+          </Field>
+          <Button size="sm" variant="secondary" disabled={!isAddress(wallet) || !partialUnits || tx.busy} onClick={() => void partialFreeze(true).catch(() => {})}>
+            Freeze shares
+          </Button>
+          <Button size="sm" variant="ghost" disabled={!isAddress(wallet) || !partialUnits || tx.busy} onClick={() => void partialFreeze(false).catch(() => {})}>
+            Release
+          </Button>
+        </div>
         <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
           <Field label="Forced transfer to">
             <Input value={to} onChange={(e) => setTo(e.target.value.trim())} placeholder="0x… (verified)" />
@@ -447,6 +505,9 @@ function StatusCard({ asset }: { asset: Asset }) {
   );
 }
 
+/** The API serves the cap table (holder names and KYC standing) to these staff roles only. */
+const CAP_TABLE_ROLES: string[] = ["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "TREASURY"];
+
 function CapTable({ asset }: { asset: Asset }) {
   const holders = useHolders(asset.token);
   const supply = BigInt(asset.totalSupply || "0");
@@ -456,7 +517,7 @@ function CapTable({ asset }: { asset: Asset }) {
       {!holders.data ? (
         <Skeleton className="m-5 h-32" />
       ) : holders.data.length ? (
-        <Table head={["Holder", "Shares", "Ownership", "Locked", "Country", "Tier", "KYC until", "Status"]}>
+        <Table head={["Holder", "Shares", "Ownership", "Locked", "Frozen", "Country", "Tier", "KYC until", "Status"]}>
           {holders.data.map((h) => (
             <tr key={h.account}>
               <Td>
@@ -465,6 +526,7 @@ function CapTable({ asset }: { asset: Asset }) {
               <Td className="tabular-nums">{formatShares(h.balance)}</Td>
               <Td className="tabular-nums">{supply ? (Number((BigInt(h.balance) * 1_000_000n) / supply) / 10_000).toFixed(2) : 0}%</Td>
               <Td className="tabular-nums">{h.locked !== "0" ? formatShares(h.locked) : "—"}</Td>
+              <Td className="tabular-nums">{h.frozenTokens && h.frozenTokens !== "0" ? formatShares(h.frozenTokens) : "—"}</Td>
               <Td>{h.country ? countryByNumeric(h.country)?.name : "—"}</Td>
               <Td>{h.tier ? INVESTOR_TIERS[h.tier] : "—"}</Td>
               <Td>{h.expiresAt ? formatDate(h.expiresAt) : "—"}</Td>
@@ -670,6 +732,16 @@ function CreateAsset() {
       const maxSupply = parseAmount(s("maxSupply"), SHARES);
       if (!nav || !maxSupply) throw new Error("Enter a valid NAV and maximum supply");
       const lockupDays = Number(s("lockupDays") || 0);
+      const isBond = assetClass === 3 || !!s("maturity") || !!s("coupon");
+      const maturityDate = s("maturity") ? Math.floor(new Date(`${s("maturity")}T00:00:00+06:00`).getTime() / 1000) : 0;
+      const terms = isBond
+        ? {
+            maturityDate: BigInt(maturityDate),
+            couponBps: Math.round(Number(s("coupon") || 0) * 100),
+            couponMonths: Number(s("couponMonths") || 0),
+            parValue: parseAmount(s("par") || s("nav"), TAKA) ?? 0n,
+          }
+        : { maturityDate: 0n, couponBps: 0, couponMonths: 0, parValue: 0n };
       await tx.run(
         "Asset tokenized",
         {
@@ -695,6 +767,7 @@ function CreateAsset() {
                 maxBalance: 0n,
               },
               blockedCountries: f.getAll("blocked").map(Number),
+              terms,
             },
           ],
         },
@@ -857,6 +930,29 @@ function CreateAsset() {
             </Field>
             <Field label="Land development tax paid to (FY)">
               <Input name="landTaxPaidTo" pattern="\d{4}-\d{2}" placeholder="2026-27" />
+            </Field>
+          </fieldset>
+        )}
+        {(assetClass === 1 || assetClass === 3) && (
+          <fieldset className="grid gap-4 rounded-xl border border-slate-200 p-4 md:col-span-3 md:grid-cols-4">
+            <legend className="px-1 text-sm font-semibold text-slate-900">Bond or note terms</legend>
+            <Field label="Maturity date" hint={assetClass === 3 ? "Required for a bond" : "Leave empty for an open-ended loan book"}>
+              <Input name="maturity" type="date" required={assetClass === 3} />
+            </Field>
+            <Field label="Face value per unit (BDT)" hint="Repaid at maturity; defaults to the initial NAV">
+              <Input name="par" inputMode="decimal" placeholder="1,000" />
+            </Field>
+            <Field label="Coupon (profit) rate (%)">
+              <Input name="coupon" inputMode="decimal" placeholder="9.5" />
+            </Field>
+            <Field label="Coupon paid every">
+              <Select name="couponMonths" defaultValue="3">
+                <option value="0">No fixed schedule</option>
+                <option value="1">Month</option>
+                <option value="3">Quarter</option>
+                <option value="6">Six months</option>
+                <option value="12">Year</option>
+              </Select>
             </Field>
           </fieldset>
         )}

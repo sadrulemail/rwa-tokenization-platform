@@ -18,7 +18,7 @@ const TABS: { href: string; label: string; roles?: AppRole[] }[] = [
   { href: "/admin", label: "Overview" },
   { href: "/admin/kyc", label: "KYC reviews", roles: COMPLIANCE },
   { href: "/admin/investors", label: "Investors", roles: COMPLIANCE },
-  { href: "/admin/requests", label: "Approvals" },
+  { href: "/admin/requests", label: "Approvals", roles: ["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY"] },
   { href: "/admin/assets", label: "Assets" },
   { href: "/admin/reports", label: "Reports", roles: REGISTER },
   { href: "/admin/audit", label: "Audit trail", roles: COMPLIANCE },
@@ -29,7 +29,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const { role } = useSession();
   const tabs = TABS.filter((t) => !t.roles || (role && t.roles.includes(role)));
   return (
-    <RequireRole roles={["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY"]}>
+    <RequireRole roles={["ADMIN", "COMPLIANCE_OFFICER", "ASSET_MANAGER", "VALUATOR", "TREASURY", "TRUSTEE"]}>
       <nav className="mb-6 flex gap-1 overflow-x-auto border-b border-slate-200 print:hidden">
         {tabs.map((t) => {
           const active = t.href === "/admin" ? pathname === "/admin" : pathname.startsWith(t.href);

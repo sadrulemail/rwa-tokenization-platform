@@ -6,18 +6,20 @@ checked against their on-chain role; every decision lands in the audit trail.
 | Role | Main screens |
 |---|---|
 | [Investor](#investor) | Marketplace, asset pages, Portfolio, Statements, Tax certificate, Verification |
-| [Compliance officer](#compliance-officer) | KYC reviews, Investors (renewals, tax categories), Approvals, Assets (transfer agent and rules), Reports, Audit trail |
-| [Asset manager](#asset-manager) | Assets (tokenize, allocate, lifecycle), Reports |
+| [Compliance officer](#compliance-officer) | KYC reviews, Investors (renewals, tax categories), Approvals, Assets (transfer agent, rules, secondary market), Reports, Audit trail |
+| [Asset manager](#asset-manager) | Assets (tokenize, allocate, lifecycle, maturity repayment), Reports |
 | [Valuer](#valuer) | Assets (publish NAV) |
-| [Treasury](#treasury) | Assets (distribute income), Reports, Statements, Tax certificates |
-| [Platform admin](#platform-admin) | Everything the officer sees, plus withholding rates; read-only on decisions that need the officer |
+| [Treasury](#treasury) | Assets (distribute income, automatic payouts), Reports, Statements, Tax certificates |
+| [Reserve trustee](#reserve-trustee) | Overview (totals and queues), Assets (attest reserves) |
+| [Platform admin](#platform-admin) | Everything the officer sees, plus withholding rates, investor protection policies and automatic payouts; read-only on decisions that need the officer |
 
 Sign in by connecting a wallet and signing the sign-in message. Signing is free and sends no transaction.
 On a local chain, the connect dialog lists a wallet for every role under **Local node**.
 
 **Language.** Investor pages are in English or Bangla (বাংলা): use the switch in the header. Numbers then use
 Bengali digits; the choice is kept in your browser. Amounts are in taka (৳) with lakh and crore grouping,
-and every date and period is on Dhaka time. The operations console is in English.
+and every date and period is on Dhaka time. The operations console is in English, and the audit trail
+records every summary in English whichever language the signer reads.
 
 ## Investor
 
@@ -49,18 +51,26 @@ page shows its rules, and the subscribe form warns you before you send a request
 renewal notice and the compliance team reviews your file. If it lapses, your holdings and unclaimed income
 stay safe, but shares cannot move to or from your wallet; resubmit your details on **Verification**.
 
-### Invest, redeem, transfer, claim
+### Invest, redeem, trade, transfer, claim
 
-On an asset page, the panel on the right has four tabs:
+On an asset page, the panel on the right has five tabs:
 
 | Tab | What happens |
 |---|---|
-| Subscribe | You approve the taka settlement token and send a request. The money is held in escrow until a compliance officer decides. Shares are priced at the NAV in force at approval, within a 1% limit you set by sending the request. |
-| Redeem | Your shares are locked (they keep earning income) until the request is decided. On approval they are burned and the NAV value is paid from the treasury. |
+| Subscribe | You approve the taka settlement token and send a request. The money is held in escrow until a compliance officer decides. Shares are priced at the NAV in force at approval, within a 1% limit you set by sending the request. If the NAV is out of date or the trustee's reserves would not cover the new shares, the tab says so; the request waits until the valuer or trustee acts. |
+| Redeem | Your shares are locked (they keep earning income) until the request is decided. On approval they are burned and the NAV value, less any exit fee, is paid from the treasury. Some assets ask for a notice period; bonds and closed-end assets do not redeem on request (sell them on the Trade tab, or hold a bond to maturity). After a bond matures, this tab collects your principal at face value. |
+| Trade | Buys from or sells to other verified investors. Pick an order from the book and the number of shares, or place your own order with a price and how many days it stays open. A sell order keeps the shares in your wallet until someone buys; a buy order holds the taka in the market until it fills or you cancel it. The seller pays the market fee. Every trade passes the asset's transfer rules. |
 | Transfer | Sends shares to another verified investor. The form checks the asset's rules before you sign. |
-| Income | Claims the rent, profit or dividends your shares have earned. Before you claim, the tab shows the gross amount, the tax deducted at source at your rate and the net amount you receive. |
+| Income | Claims the rent, profit or dividends your shares have earned. Before you claim, the tab shows the gross amount, the tax deducted at source at your rate and the net amount you receive. On assets with automatic payouts the income arrives in your wallet after each distribution without a claim. |
 
-You can cancel a pending request on **Portfolio**.
+You can cancel a pending request and your open market orders on **Portfolio**, which also lists your market
+trades, income paid automatically and any shares the transfer agent has frozen (for example under a lien).
+
+**What the asset page shows.** Besides NAV and income history: the bond terms (face value, coupon, maturity,
+principal repaid), the secondary market (last trade against NAV, order book, recent trades), **proof of
+reserves** (the trustee's latest attestation, what holders are owed at NAV, coverage and the history), and the
+**price feed** (the feed contract other applications read, the number of valuation rounds and how long a NAV
+stays current).
 
 ### Tax deducted at source
 
@@ -122,9 +132,16 @@ what would happen if you approved now. The contract refuses approval by the pers
 
 ### Act as transfer agent
 
-On **Operations → Assets**, the officer can pause and resume trading, freeze or unfreeze a wallet, make a
-forced transfer, and edit the asset's rules (minimum category, holder cap, per-investor cap, lock-up,
-restricted countries).
+On **Operations → Assets**, the officer can pause and resume trading, freeze or unfreeze a wallet, freeze or
+release part of a holding (a pledge, a lien or a court order: the rest stays tradable and all of it keeps
+earning income), make a forced transfer, and edit the asset's rules (minimum category, holder cap,
+per-investor cap, lock-up, restricted countries).
+
+### Supervise the secondary market
+
+The **Secondary market** card halts and resumes trading in an asset on the market, sets the price band
+around NAV (orders and fills outside it are refused) and lists the open orders, any of which the supervisor
+can cancel (a buy order's taka goes back to the investor).
 
 ## Asset manager
 
@@ -137,21 +154,39 @@ On **Operations → Assets**:
   decimals, plan approval, mutation, land development tax). One transaction creates the share token, its
   compliance module and the deed NFT.
 * **Propose allocation**: a direct share issuance that a compliance officer must approve.
+* **Bond or note terms** (bond and private-credit classes): maturity date, face value per unit, coupon rate
+  and how often it is paid. They are written into the token and cannot change.
 * **Lifecycle**: set an asset to active, suspended or retired. Suspended and retired assets accept no new
   requests.
+* **Maturity repayment**: once a bond has matured, **Repay all holders** pays every holder face value from
+  the treasury, in batches, and burns their units. Holders can also collect their own principal.
 
 ## Valuer
 
 On **Operations → Assets**, **Publish valuation** sets the NAV per share and the asset value, with a
-reference to the valuation report. The report reference's hash is stored on-chain with the NAV.
+reference to the valuation report. The report reference's hash is stored on-chain with the NAV, and the NAV
+becomes the next round of the asset's price feed. The valuation policy can limit how far one update moves
+the NAV; requests wait while the NAV is older than the policy allows.
 
 ## Treasury
 
 * **Distribute income** on **Operations → Assets** deposits rent, coupons or dividends for an asset's
   holders, with a period statement reference. Holders claim their share whenever they like.
+* **Automatic payouts** shows, for assets where the admin turned them on, the income waiting and the last
+  payout run. The platform's paying agent pays holders on a schedule; **Pay now** runs it at once.
 * The treasury wallet receives subscription money and funds redemptions through an allowance to the
   issuance desk.
 * **Reports** and **Statements** support reconciliation and investor queries.
+
+## Reserve trustee
+
+The trustee (an independent trustee or auditor) signs in with its own wallet. **Attest reserves** on
+**Operations → Assets** records the cash and assets that back an asset, the statement date and a reference
+to the bank confirmation or audit report (its hash goes on-chain). The card shows what holders are owed at
+NAV and the coverage the attestation gives. Statement dates must be later than the last attestation. While
+an attestation is older than the asset's reserve policy allows, or does not cover new shares, the desk
+cannot approve subscriptions or allocations. The trustee's **Overview** shows platform totals and work
+queues as counts; the cap table and the investor register stay with the staff who manage investors.
 
 ## Platform admin
 
@@ -163,6 +198,17 @@ need the officer (KYC, requests, renewals, tax categories) stay with the officer
 profit, none) and adjust the rate for each tax category, then save it on-chain. The same card sets the tax
 collection account, and the factory defaults that new assets start with.
 
+**Investor protection policies** on the same page, per asset:
+
+* **Valuation**: how many days a NAV stays current and the largest change one update may make.
+* **Redemptions**: closed, or open with an exit fee (up to 10%, kept by the asset's treasury) and a notice
+  period in days.
+* **Proof of reserves**: how recent the trustee's attestation must be and the minimum coverage before new
+  shares are approved (0 days turns the check off).
+
+**Automatic payouts**: **Turn on** grants the platform's paying agent the right to pay that asset's income
+to holders; **Turn off** takes it back. Tax is deducted the same way as on a claim.
+
 ## Reports
 
 **Operations → Reports** exports CSV files for fund administration, compliance and auditors. Choose an
@@ -173,8 +219,9 @@ asset and a period at the top; each report uses the filters that apply to it.
 | Cap table | Holders of one asset now: shares, ownership, locked, value at NAV, income claimed, country, category, KYC expiry (plus names for compliance staff) | Admin, officer, asset manager, treasury |
 | Share register movements | Issuance, transfers, forced transfers and redemptions, with block and transaction | Admin, officer, asset manager, treasury |
 | Income distributions | Amount, shares in issue, amount per share, statement hash | Admin, officer, asset manager, treasury |
-| Withholding tax register | Every income payment: gross, tax, rate, net and the investor's tax category at the time (names and e-TINs for compliance staff) | Admin, officer, treasury |
-| Issuance desk requests | Requests with requester, approver, limits, settled amounts and reasons | Admin, officer, asset manager, treasury |
+| Secondary market trades | Buyer, seller, shares, price, the NAV in force, premium or discount to NAV, value and market fee | Admin, officer, asset manager, treasury |
+| Withholding tax register | Every income payment: gross, tax, rate, net, the investor's tax category at the time, and whether it was an automatic payout or the investor's claim (names and e-TINs for compliance staff) | Admin, officer, treasury |
+| Issuance desk requests | Requests with requester, approver, limits, settled amounts, exit fees and reasons | Admin, officer, asset manager, treasury |
 | Investor register | Investors with contact details, KYC standing, holdings and approver | Admin, officer |
 | Audit trail | Decisions with actor, transaction and each entry's hash | Admin, officer |
 

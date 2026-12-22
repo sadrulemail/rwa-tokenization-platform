@@ -1,7 +1,7 @@
 "use client";
 
 import { type AppRole, REQUEST_STATUSES } from "@rwa/contracts";
-import { BookUser, FileClock, FileSpreadsheet, HandCoins, Inbox, Receipt, ScrollText, type LucideIcon } from "lucide-react";
+import { ArrowLeftRight, BookUser, FileClock, FileSpreadsheet, HandCoins, Inbox, Receipt, ScrollText, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
@@ -86,6 +86,13 @@ export default function ReportsPage() {
           body="Rent, coupon and dividend payments: amount, shares in issue, amount per share and the statement hash."
           scope={`${symbol ?? "All assets"}, ${periodText}`}
           action={<DownloadButton path={`/reports/distributions${query()}`} fileName="distributions.csv" />}
+        />
+        <Report
+          icon={ArrowLeftRight}
+          title="Secondary market trades"
+          body="Every investor-to-investor trade: buyer, seller, shares, price, the NAV in force and the premium or discount to it, value and market fee. For market surveillance and the transfer register."
+          scope={`${symbol ?? "All assets"}, ${periodText}`}
+          action={<DownloadButton path={`/reports/trades${query()}`} fileName="secondary-trades.csv" />}
         />
         {role && TAX_STAFF.includes(role) && (
           <Report

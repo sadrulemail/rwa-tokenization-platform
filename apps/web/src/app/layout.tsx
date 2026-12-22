@@ -17,7 +17,7 @@ const bengali = Noto_Sans_Bengali({ subsets: ["bengali"], variable: "--font-beng
 export const metadata: Metadata = {
   title: { default: BRAND_NAME, template: `%s · ${BRAND_NAME}` },
   description:
-    "Tokenized real estate, private credit and fund shares in Bangladesh: KYC-gated ownership, taka income with tax deducted at source, and a verifiable audit trail.",
+    "Tokenized real estate, bonds, private credit and fund shares in Bangladesh: KYC-gated ownership, taka income with tax deducted at source, proof of reserves, investor-to-investor trading and a verifiable audit trail.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

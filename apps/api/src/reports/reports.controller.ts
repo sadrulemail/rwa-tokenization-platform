@@ -203,6 +203,7 @@ export class ReportsController {
         "Limit",
         "Settled",
         "Settled unit",
+        "Exit fee (BDT)",
         "Reason",
         "Decided by",
         "Created (Dhaka)",
@@ -225,12 +226,59 @@ export class ReportsController {
           subscription ? units(r.minimumOut, SHARE_DECIMALS) : units(r.minimumOut, SETTLEMENT_DECIMALS),
           r.settled === null ? "" : redemption ? units(r.settled, SETTLEMENT_DECIMALS) : units(r.settled, SHARE_DECIMALS),
           r.settled === null ? "" : redemption ? "BDT" : "shares",
+          r.fee === null ? "" : units(r.fee, SETTLEMENT_DECIMALS),
           r.reason,
           r.decidedBy,
           isoTime(r.createdAt),
           isoTime(r.decidedAt),
           r.createdTx,
           r.decidedTx,
+        ];
+      }),
+      q,
+    );
+  }
+
+  /** Secondary-market trades with the price against the NAV in force at the time. */
+  @Get("trades")
+  @Roles(...REGISTER_STAFF)
+  async trades(@CurrentUser() user: SessionUser, @Query() q: WindowQuery, @Res({ passthrough: true }) res: Response) {
+    const rows = await this.market.tradeReport({ token: q.token, ...window(q.from, q.to) });
+    return this.send(
+      res,
+      user,
+      "secondary-trades",
+      "secondary market trades",
+      [
+        "Date (Dhaka)",
+        "Asset",
+        "Order",
+        "Seller",
+        "Buyer",
+        "Shares",
+        "Price (BDT)",
+        "NAV (BDT)",
+        "Premium to NAV (%)",
+        "Value (BDT)",
+        "Fee (BDT)",
+        "Transaction",
+      ],
+      rows.map((r) => {
+        const price = BigInt(r.price);
+        const nav = r.navPerShare === null ? null : BigInt(r.navPerShare);
+        return [
+          isoTime(r.timestamp),
+          r.symbol,
+          r.orderId,
+          r.seller,
+          r.buyer,
+          units(r.shares, SHARE_DECIMALS),
+          units(r.price, SETTLEMENT_DECIMALS),
+          nav === null ? "" : units(nav, SETTLEMENT_DECIMALS),
+          nav ? (Number(((price - nav) * 1_000_000n) / nav) / 10_000).toFixed(2) : "",
+          units(r.value, SETTLEMENT_DECIMALS),
+          units(r.fee, SETTLEMENT_DECIMALS),
+          r.txHash,
         ];
       }),
       q,
@@ -265,6 +313,7 @@ export class ReportsController {
         "Tax withheld (BDT)",
         "Rate (%)",
         "Net paid (BDT)",
+        "Paid by",
         "Transaction",
       ],
       rows.map((r) => {
@@ -282,6 +331,7 @@ export class ReportsController {
           units(r.tax, SETTLEMENT_DECIMALS),
           gross ? (Number((tax * 1_000_000n) / gross) / 10_000).toFixed(2) : "0.00",
           units((gross - tax).toString(), SETTLEMENT_DECIMALS),
+          r.automatic ? "Automatic payout" : "Investor claim",
           r.txHash,
         ];
       }),

@@ -13,10 +13,12 @@ import { useSession } from "@/lib/session";
 
 const ROLE_FOCUS: Record<string, string> = {
   ADMIN: "You hold the admin role on every contract: roles, compliance modules and treasury settings.",
-  COMPLIANCE_OFFICER: "You review KYC applications, keep the investor register current, decide desk requests and act as transfer agent.",
-  ASSET_MANAGER: "You tokenize new assets, keep their records, and propose share allocations.",
+  COMPLIANCE_OFFICER:
+    "You review KYC applications, keep the investor register current, decide desk requests, act as transfer agent and supervise the secondary market.",
+  ASSET_MANAGER: "You tokenize new assets, keep their records, propose share allocations and repay bonds at maturity.",
   VALUATOR: "You publish NAV updates with the hash of each valuation report.",
-  TREASURY: "You fund redemptions and deposit rent, coupons and dividends for distribution.",
+  TREASURY: "You fund redemptions and deposit rent, coupons and dividends; the paying agent then pays holders automatically.",
+  TRUSTEE: "You attest the reserves that back each asset; new shares are issued only while your latest attestation covers them.",
 };
 
 export default function AdminOverview() {
@@ -91,7 +93,7 @@ export default function AdminOverview() {
         <Card>
           <CardHeader
             title="Assets under administration"
-            description={d ? `${formatTaka(d.summary.marketValue, { compact: true })} at NAV · ${d.summary.holderPositions} positions` : undefined}
+            description={d ? `${formatTaka(d.summary.marketValue, { compact: true })} at NAV · ${d.summary.holderPositions} positions · ${d.summary.openOrders} open orders, ${d.summary.trades} trades` : undefined}
           />
           <ul className="divide-y divide-slate-100">
             {assets.data?.map((a) => (
